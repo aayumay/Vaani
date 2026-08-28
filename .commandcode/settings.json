@@ -1,0 +1,15 @@
+{
+  "permissions": {
+    "allow": [
+      "Shell(mkdir:*)",
+      "Shell(npx tsc --noEmit 2 >& 1)",
+      "Shell(npm:*)",
+      "Shell(rm:*)",
+      "Shell(cd \"D:/HACKthon/BYTEbuild/Vaani/vaani-backend\" && rmdir /s /q node_modules 2>nul & npm install 2>&1)",
+      "Shell(npx jest --passWithNoTests 2 >& 1)",
+      "Shell(npx expo export --platform web 2 >& 1)"
+    ],
+    "deny": [],
+    "defaultMode": "default"
+  }
+}

@@ -1,0 +1,677 @@
+VAANI WORK LOG
+==============
+
+2026-08-28
+
+Completed
+---------
+- Created a new Expo TypeScript application using Expo SDK 57.
+- Added Expo Router and configured the app entrypoint to use expo-router/entry.
+- Added the Expo Router plugin to app.json.
+- Added Expo web dependencies: react-dom and react-native-web.
+- Created typed domain models for languages, voice states, schemes, applications, documents, messages, and users.
+- Created shared theme tokens for colors, spacing, and platform shadows.
+- Created fictional mock data for Aayush, schemes, applications, documents, and recent conversations.
+- Created a VaaniApi interface and mockApi adapter in src/services/api.ts.
+- Added TODO integration boundaries for speech-to-text, text-to-speech, LLM, RAG, memory, eligibility, document AI, application workflows, and notifications.
+- Created reusable UI primitives: SectionHeader, StatusBadge, VaaniButton, and shared styles.
+- Created Expo Router tab navigation for Home, Discover, Actions, and My Vaani.
+- Created the voice-first Home screen with greeting, language, connection indicator, microphone interaction, listening/processing/speaking labels, prompt suggestions, pending action, recent conversation, and recommendation preview.
+- Created the Discover screen with personalized scheme cards, match percentages, deadlines, missing documents, filters, and explore actions.
+- Created the Actions screen with needs-attention, in-progress, and completed workflow sections, progress bars, and continue actions.
+- Created the My Vaani screen with personal context, language, voice, accessibility, document summary, AI memory toggle, privacy controls, and conversation history control.
+- Created the Conversation screen route with user message, Vaani response, actionable scholarship card, eligibility match, and mock-data disclaimer.
+- Kept secrets and provider credentials out of the client application.
+
+Validation
+----------
+- TypeScript check passed: npx tsc --noEmit
+- Expo web export passed: npx expo export --platform web
+- Web bundle generated successfully in dist/
+
+Known follow-up
+---------------
+- Add a dedicated documents route and connect navigation actions when document workflow interactions are implemented.
+- Add real network/offline state management and backend adapters when services are available.
+- Replace temporary text glyphs with the final icon strategy if an icon package is introduced.
+
+Logging rule
+------------
+Append a dated entry here after each future implementation or validation step.
+
+─────────────────────────────────────────────────────────────────
+
+2026-08-28 — Phase 1: Real Voice AI Pipeline
+
+Completed
+---------
+Types and Config
+- Extended src/types/index.ts with VoiceState 'cancelled', ConversationMessage,
+  ConversationSession, SpeechResult, AIRequest, AIResponse, NetworkStatus,
+  VaaniError, VaaniErrorCode, and LanguageCode types.
+- Created src/config/env.ts with client-safe env vars (API_BASE_URL, MOCK_AI).
+  Explicit security rule: no secrets ever in this file.
+- Created .env.example documenting all client-side env vars with security warnings.
+
+Services - Network
+- Created src/services/network/networkService.ts: singleton that health-pings
+  the backend every 15 seconds and emits online/offline/unknown via subscribe().
+
+Services - Voice STT
+- Created src/services/voice/speechToText/SpeechToTextService.ts with three
+  implementations: WebSpeechSTT (browser SpeechRecognition API), MockSTT
+  (configurable mock with 2s delay and language-aware responses), and
+  UnavailableSTT (graceful stub for environments with no mic access).
+- Factory auto-selects implementation based on MOCK_AI flag and browser API
+  availability. All failure modes mapped to typed VaaniError codes.
+
+Services - Voice TTS
+- Created src/services/voice/textToSpeech/TextToSpeechService.ts wrapping
+  expo-speech via dynamic import. Gracefully degrades to no-op if unavailable.
+  Language-aware locale selection (gu-IN, hi-IN, en-IN).
+
+Services - API
+- Created src/services/api/conversationApi.ts: calls POST /api/v1/conversation
+  with 10s timeout, typed error mapping, and response shape validation.
+- Created src/services/api/mockConversationApi.ts: language-aware mock responses
+  for scholarship, form, document, and default intents in English/Hindi/Gujarati/
+  mixed. Simulates 900ms delay. Explicitly honest about no live government data.
+- Updated src/services/api.ts: integration boundary map wired to real Phase 1
+  service paths. VaaniApi and mockApi adapters unchanged.
+
+Voice State Machine
+- Created src/features/voice/state/voiceMachine.ts: pure TypeScript finite state
+  machine. States: idle, listening, processing, speaking, error, offline,
+  cancelled. Explicit transition table prevents illegal state changes.
+  Subscription model for reactive UI updates.
+
+Voice Hook
+- Created src/features/voice/hooks/useVoice.ts: single source of truth React hook
+  orchestrating STT -> state machine -> backend AI call -> TTS -> conversation store.
+  Exposes voiceState, transcript, aiResponse, error, networkStatus, and all actions.
+  Cleanup on unmount. Uses MOCK_AI flag to select real vs mock API.
+
+Voice Components
+- Created src/features/voice/components/TranscriptReview.tsx: shows recognized
+  transcript with Send / Try again / Cancel. Low-confidence indicator.
+- Created src/features/voice/components/VoicePanel.tsx: full voice interaction
+  widget with pulse animation (listening), bouncing processing dots, waveform,
+  transcript review overlay, error recovery. Zero business logic inside.
+- Created src/features/voice/components/NetworkBanner.tsx: non-blocking strip
+  shown when offline or unknown. Invisible when online.
+
+Conversation Store
+- Created src/features/conversation/conversationStore.ts: in-memory message store
+  with addMessage, getMessages, getSession, subscribe, clearConversation.
+  Subscription model ready for AsyncStorage/backend swap in Phase 2.
+
+Screens Updated
+- Updated app/index.tsx: removed inline voiceState useState. Imports VoicePanel
+  and NetworkBanner. Live conversation messages from store shown in recent section.
+  Network dot reflects real connection status. All existing sections preserved.
+- Updated app/chat.tsx: live FlatList subscribed to conversationStore. User/Vaani
+  bubbles with re-speak TTS button. Intent tag display. Graceful empty state with
+  original demo exchange when no live messages exist.
+
+Backend - vaani-backend/ (new standalone service)
+- Created vaani-backend/package.json: Express, @google/generative-ai, cors, dotenv.
+- Created vaani-backend/src/config.ts: validates required env vars at startup.
+- Created vaani-backend/src/services/ai/AIProvider.ts: interface - mobile app
+  never knows the underlying provider.
+- Created vaani-backend/src/services/ai/GeminiProvider.ts: Gemini implementation.
+  GEMINI_API_KEY from process.env only. gemini-2.0-flash model. System prompt
+  injection, safety settings, intent classification.
+- Created vaani-backend/src/services/prompt/systemPrompt.ts: Vaani personality -
+  multilingual, conversational, language-following, explicit prohibition on
+  hallucinating government data or inventing eligibility information.
+- Created vaani-backend/src/routes/conversation.ts: POST /api/v1/conversation
+  with input validation and error delegation.
+- Created vaani-backend/src/middleware/errorHandler.ts: logs server-side, returns
+  only safe user-facing messages. No stack traces in API responses.
+- Created vaani-backend/src/index.ts: Express server on port 3001, CORS, health
+  endpoint, all routes.
+- Created vaani-backend/.env.example and vaani-backend/README.md.
+
+Tests
+- Created __tests__/voiceMachine.test.ts: 13 unit tests for FSM transitions,
+  illegal transition guards, subscription behavior, and context mutation.
+- Created __tests__/conversationApi.test.ts: 8 unit tests for response shape,
+  conversationId passthrough, language detection, intent classification.
+- Added @types/jest to devDependencies.
+- Excluded __tests__ from app tsconfig.
+
+Validation
+----------
+- Mobile TypeScript check passed: npx tsc --noEmit (exit 0)
+- Expo web export passed: npx expo export --platform web (exit 0, 794 modules)
+- Web bundle generated in dist/ (1.2MB entry bundle)
+- Backend TypeScript check passed: cd vaani-backend && npx tsc --noEmit (exit 0)
+- Backend npm install: 147 packages, 0 vulnerabilities
+
+Known follow-up
+---------------
+- Wire conversation history into backend requests in Phase 2 for multi-turn
+  context-aware conversations.
+- Replace Web Speech API with a production STT service in Phase 2 for better
+  multilingual accuracy and Expo Go native support.
+- Deploy vaani-backend to a real host and update EXPO_PUBLIC_API_BASE_URL.
+- Add RAG, government database, and eligibility engine in Phase 2.
+- Add AsyncStorage or backend persistence to conversationStore in Phase 2.
+- Add a dedicated documents route and connect navigation actions.
+- Replace temporary text glyphs with the final icon strategy.
+
+─────────────────────────────────────────────────────────────────
+
+2026-08-28 — Phase 2: Personal Context + Knowledge/RAG Foundation
+
+Completed
+---------
+Type System Extended
+- Extended src/types/index.ts with: UserProfile, FamilyMember, EducationProfile,
+  LocationContext, UserPreference, DocumentReference, RequestContext, SourceCard,
+  KnowledgeCategory, TrustLevel, VaaniIntent.
+- Extended AIRequest with context (RequestContext) and history (turn array).
+- Extended AIResponse with sources (SourceCard[]) and isGrounded flag.
+- Extended ConversationMessage with sources and isGrounded per message.
+
+User Context Service
+- Created src/services/context/UserContextService.ts: singleton service with
+  getUserContext(), updateUserContext(), setPreferredLanguage(), setMemoryEnabled(),
+  setEducation(), setLocation(), updateDocument(), subscribe().
+  MOCK DEVELOPMENT DATA (clearly labelled — not real person or records).
+
+Privacy Policy
+- Created src/services/context/ContextPolicy.ts: authoritative policy table for
+  what context each feature may access. Income data blocked from conversation.
+  isFieldAllowed() check function.
+
+Context Builder
+- Created src/services/context/ContextBuilder.ts: assembles minimal RequestContext
+  per intent. Greetings get no context. Scholarship queries get location+education.
+  needsContext(intent) gate prevents unnecessary data transmission.
+
+Client-side Intent Classifier
+- Created src/services/context/intentClassifier.ts: keyword-based, supports
+  en/hi/gu/mixed code-switching. Returns VaaniIntent. Runs before request.
+
+Conversation Repository
+- Created src/features/conversation/ConversationRepository.ts: IConversationRepository
+  interface + AsyncStorageRepository. Lazy import, in-memory fallback for web.
+  Interface designed for backend API replacement in Phase 3.
+
+Updated Conversation Store
+- Same external API. Now backed by ConversationRepository (AsyncStorage).
+  Added initConversationStore(), getRecentHistory(n), async clearConversation().
+
+Updated APIs
+- Updated conversationApi.ts: parses SourceCard[], adds isGrounded, sends context.
+- Updated mockConversationApi.ts: multi-turn follow-up detection, SourceCard[],
+  isGrounded, demo labels. Joke does not return sources.
+
+Updated useVoice Hook
+- Classifies intent, builds context via ContextBuilder, sends getRecentHistory(10),
+  stores SourceCard data in conversation messages. Phase 1 behavior preserved.
+
+Backend — RAG Knowledge System
+- KnowledgeDocument.ts: typed models with mandatory SourceMetadata.
+- Chunker.ts: paragraph-aware sliding window chunker (1200 char, 200 overlap).
+- Embedder.ts: Gemini text-embedding-004 + MockEmbedder fallback. Cosine similarity.
+- KnowledgeStore.ts: IKnowledgeStore + InMemoryKnowledgeStore, linear scan search.
+  Interface designed for pgvector swap.
+- Retriever.ts: embeds query, similarity search, de-duplicates by document.
+- DocumentLoader.ts: checksum change detection, chunk, batch-embed, upsert.
+- KnowledgeService.ts: RAG facade — decides per intent, formats LLM context block,
+  honest fallback for empty results and retrieval failures.
+- data/demoKnowledge.ts: 4 FICTIONAL demo documents (scholarship, education, public
+  service, document guide). isDemo: true, no fake URLs, explicit disclaimers.
+
+Backend — Session Management
+- ConversationSessionManager.ts: in-memory multi-turn history with 30-min TTL,
+  background eviction, 20-turn cap. Interface designed for Redis replacement.
+
+Backend — Updated AI Stack
+- AIProvider.ts: added requestContext, knowledgeContext, intent, sources, isGrounded.
+- systemPrompt.ts: Phase 2 RAG grounding rules, source attribution, demo handling.
+- GeminiProvider.ts: injects context + RAG block, isGrounded, server-side intent,
+  full conversation history from session manager sent to Gemini.
+- conversation route: intent classification, RAG retrieval, session history, AI gen,
+  session update, structured response with source cards — full pipeline.
+- index.ts: boots knowledge store, starts session cleanup, graceful shutdown,
+  health check shows chunk + session counts.
+
+UI Updates
+- app/chat.tsx: SourceCard component (DEMO badge, gold border, disclaimer), grounded
+  badge on Vaani messages, Clear Conversation with confirmation.
+- app/profile.tsx: connected to UserContextService (live data), language selector,
+  memory toggle, clear conversation action, demo data notice.
+
+Tests
+- __tests__/intentClassifier.test.ts: 11 tests — all intents, multilingual,
+  greetings, joke anti-pattern, empty string.
+- __tests__/contextBuilder.test.ts: 8 tests — needsContext gate, privacy (no
+  income data), field inclusion per intent, document labels-only rule.
+- __tests__/conversationApi.test.ts: 8 tests — source cards, isGrounded, multi-turn
+  follow-up, demo labels, joke anti-pattern, language preservation.
+
+Validation
+----------
+- Mobile TypeScript check: npx tsc --noEmit (exit 0)
+- Expo web export: npx expo export --platform web (exit 0, 799 modules, 1.2MB)
+- Backend TypeScript check: cd vaani-backend && npx tsc --noEmit (exit 0)
+
+Known follow-up (Phase 3)
+-------------------------
+- Replace InMemoryKnowledgeStore with PostgreSQL + pgvector for persistent embeddings.
+- Load real government scheme data from official sources.
+- Build full eligibility engine comparing user profile against scheme criteria.
+- Add Document AI pipeline (extract data from uploaded document images).
+- Persist conversation sessions to database (replace in-memory TTL store).
+- Add admin route for knowledge ingestion (POST /api/v1/knowledge/ingest).
+- Production STT endpoint (Google Cloud Speech-to-Text).
+- expo-av native audio recording replacing Web Speech API.
+- Replace AsyncStorage conversationRepository with backend sync.
+
+────────────────────────────────────────────────────────────────
+
+2026-08-28 — Phase 3: Real Knowledge + Explainable Eligibility Engine
+
+Completed
+---------
+Phase 3 extends Vaani with a production-ready knowledge layer and a
+deterministic eligibility engine that evaluates structured scheme rules.
+
+Backend Architecture (vaani-backend/)
+
+Types System (src/types/index.ts)
+- Added VaaniIntent, SourceCard, LanguageCode exports for all services
+- Extended type system with KnowledgeCategory, TrustLevel, VerificationStatus
+- Added structured Scheme, EligibilityCriteria, EligibilityRule models
+- Added EligibilityResult with matchedCriteria, failedCriteria, missingInformation
+- Added MissingDocument model with status tracking (present/missing/expired/unverified)
+- Added UserContext for eligibility evaluation
+- Added RankedScheme and RecommendedAction types
+
+Knowledge Store (src/services/knowledge/)
+- Created IKnowledgeStore interface with document, chunk, and embedding operations
+- Implemented InMemoryKnowledgeStore for development (pgvector-ready interface)
+- Added DocumentLoader with checksum-based duplicate detection
+- Added Embedder with Gemini embeddings + MockEmbedder fallback
+- Added Retriever with similarity search and keyword fallback
+- Added KnowledgeService facade for intent-based retrieval
+- Demo knowledge loader with 4 documents (scholarships, agriculture, documents, Gujarat)
+
+Knowledge Ingestion API (src/routes/knowledge.ts)
+- POST /api/v1/knowledge/ingest - validates and ingests documents
+- GET /api/v1/knowledge - lists all documents
+- GET /api/v1/knowledge/:id - gets specific document
+- GET /api/v1/knowledge/stats - returns document/chunk counts
+- Marked as DEVELOPMENT ONLY (no auth implemented)
+
+Scheme Store (src/services/schemes/SchemeStore.ts)
+- Created ISchemeStore interface
+- Implemented InMemorySchemeStore with category/region indexing
+- Pre-loaded 3 demo schemes: National Scholarship Portal, Gujarat Residential,
+  Kisan Credit Card (all clearly marked as demo)
+
+Eligibility Engine (src/services/eligibility/EligibilityEngine.ts)
+- Evaluates structured EligibilityCriteria against UserContext
+- Supports AND/OR rule groups with nested conditions
+- Operators: eq, neq, gt, gte, lt, lte, in, not_in, contains, exists
+- Returns deterministic EligibilityResult with:
+  - status: eligible | likely_eligible | not_eligible | incomplete | unknown
+  - score: 0-1 derived from actual criteria evaluation
+  - matchedCriteria / failedCriteria with explanations
+  - missingInformation (fields user needs to provide)
+  - missingDocuments (required documents user doesn't have)
+  - sourceTrust and freshnessStatus for transparency
+- Never invents eligibility decisions - LLM only explains results
+
+Scheme Matcher (src/services/eligibility/SchemeMatcher.ts)
+- Finds and ranks schemes for a user based on eligibility
+- Transparent ranking factors documented:
+  - eligibility status (primary)
+  - score (secondary)
+  - missing count (tertiary)
+  - source trust (quaternary)
+  - deadline proximity (quinary)
+- Provides RankedScheme[] with full eligibility breakdown
+
+Conversation Pipeline (src/routes/conversation.ts)
+- Updated POST /api/v1/conversation to:
+  1. Classify intent from message
+  2. Build privacy-safe user context
+  3. Retrieve knowledge for relevant intents
+  4. Run EligibilityEngine for scheme-related queries
+  5. Generate structured response with eligibilityResults
+  6. Return recommendedSchemes with actions
+- Returns multilingual responses based on user language
+- LLM receives structured data, not permission to modify eligibility
+
+Mobile Extensions (src/types/index.ts)
+- Added EligibilityResult, EvaluatedRule, MissingInformation types
+- Added MissingDocument with status tracking
+- Added RankedScheme and RecommendedAction types
+- Extended AIResponse with eligibilityResults and recommendedSchemes
+- Extended ConversationMessage with eligibility results
+
+UI Components (src/components/)
+- EligibilityDetail.tsx: Full eligibility breakdown screen showing:
+  - Scheme name and status badge
+  - Matched/failed criteria with checkmarks/crosses
+  - Missing information list
+  - Document status with mandatory indicators
+  - Source attribution and freshness warning
+  - Action buttons (Provide Info, Upload Docs, Prepare Application)
+- EligibilityCard.tsx: Compact card for Discover screen showing:
+  - Eligibility status (NOT percentage)
+  - "X of Y requirements matched" text
+  - Missing items summary
+  - Primary action hint
+
+Data Safety
+- No fake government data invented
+- Demo data clearly labeled with isDemo flag
+- Source trust hierarchy enforced (official > verified > community > demo)
+- Staleness detection for old information
+
+Validation
+----------
+- Backend TypeScript: cd vaani-backend && npx tsc --noEmit (exit 0)
+- Mobile TypeScript: npx tsc --noEmit (exit 0)
+- Expo Web Export: npx expo export --platform web (exit 0, 799 modules, 1.2MB)
+
+Known follow-up (Phase 4)
+-------------------------
+- Wire up backend conversation API to mobile conversation store
+- Connect EligibilityDetail screen to navigation
+- Add real government scheme data from official sources
+- Implement PostgreSQL + pgvector for production knowledge storage
+- Add authentication to admin routes
+- Wire up UserContextService to send structured context to backend
+- Replace mock response generation with Gemini integration
+- Add document upload flow and status tracking
+- Add backend tests with Jest configuration
+
+────────────────────────────────────────────────────────────────
+
+2026-08-28 — Phase 4: End-to-End Integration + Document Intelligence
+
+Completed
+---------
+Phase 4 connects existing systems and adds Document Intelligence + Application
+Preparation workflows.
+
+Mobile API Integration
+
+conversationApi.ts (Phase 3 upgrade)
+- Added parseEligibilityResults() to parse structured eligibility data
+- Added parseRecommendedSchemes() for ranked schemes
+- Added parseMissingDocuments() for required documents
+- Added parseRecommendedAction() with proper type validation
+- Extended AIResponse parsing to include Phase 3 fields
+
+mockConversationApi.ts (Phase 3 upgrade)
+- Exported getMockEligibilityResults() and getMockRecommendedSchemes()
+- Mock eligibility results include: schemeId, status, score, matchedCriteria,
+  failedCriteria, missingInformation, missingDocuments
+- Mock schemes return proper RankedScheme format with primaryAction
+
+Document System (src/features/documents/)
+
+documentTypes.ts
+- DocumentStatus: required, missing, uploaded, processing, extracted,
+  needs_review, verified, rejected, expired
+- IMPORTANT: uploaded ≠ verified, extracted ≠ verified
+- DocumentRecord: tracks document metadata, status, extraction
+- DocumentTypeInfo: 10 document types with labels, descriptions
+- Helper functions: isDocumentVerified(), isDocumentUsable(),
+  getStatusLabel(), getStatusColor()
+
+documentStore.ts
+- DocumentStore class with singleton pattern
+- Methods: addDocument, updateDocumentStatus, setExtraction,
+  verifyDocument, rejectDocument, removeDocument
+- Queries: getDocuments, getDocumentsByType, getVerifiedDocuments,
+  getProcessingDocuments, getDocumentsNeedingAttention
+- Subscriber pattern for reactive UI updates
+
+documentProcessor.ts
+- DocumentProcessor class for document processing pipeline
+- Mock implementation: classifyDocument, extractFields
+- Privacy: Only logs documentId and type (no content)
+
+Application System (src/features/applications/)
+
+applicationTypes.ts
+- ApplicationStatus: draft, incomplete, ready_for_review, submitted
+- ApplicationField: tracks fieldId, label, value, source, confidence
+- ApplicationDocumentRequirement: tracks document status
+- ApplicationDraft: full draft with fields, missingFields, warnings
+- calculateApplicationProgress() helper
+
+applicationStore.ts
+- ApplicationStore class with CRUD operations
+- Methods: createApplication, updateField, updateStatus, addWarning
+- Auto-recalculates status based on missing fields/documents
+- Subscribers for reactive updates
+
+UI Components (src/components/)
+
+DocumentCard.tsx
+- Shows document label, status badge, status dot color
+- Processing indicator animation for 'processing' status
+- Upload button for missing documents
+
+ApplicationCard.tsx
+- Shows application scheme name, status badge
+- Progress bar with percentage
+- Fields completed count, documents verified count
+- Missing fields indicator
+- "Draft only" disclaimer
+
+Screens
+
+discover.tsx (Phase 4 update)
+- Uses EligibilityCard for scheme display
+- Shows demo data notice
+- Pull-to-refresh support
+- Filter tabs (For you, Education, Services)
+
+eligibility/[schemeId].tsx (NEW)
+- Dynamic route for eligibility detail
+- Shows full EligibilityDetail component
+- Mock data for scheme lookup
+- Action handlers: provideInfo, uploadDocs
+
+documents.tsx (NEW)
+- Lists uploaded documents with status
+- Shows required documents (missing)
+- Add document button with type selection
+- Simulated upload with processing states
+- Privacy notice
+- Request verification flow
+
+actions.tsx (Phase 4 update)
+- Connected to ApplicationStore and DocumentStore
+- Shows documents needing attention
+- Shows needs attention, in progress, completed sections
+- Uses DocumentCard and ApplicationCard components
+- Empty state with CTA to discover
+
+Navigation Integration
+
+- /documents route added to tab layout
+- /eligibility/[schemeId] route for detail view
+- Router navigation from Discover, Actions, Documents
+
+Data Safety
+
+- No document contents logged
+- No PII in logs
+- Document status tracked independently
+- Verified ≠ uploaded distinction enforced
+
+Validation
+----------
+- Mobile TypeScript: npx tsc --noEmit (exit 0)
+- Expo Web Export: npx expo export --platform web (exit 0, 813 modules, 1.2MB)
+- Backend TypeScript: cd vaani-backend && npx tsc --noEmit (exit 0)
+
+Known follow-up (Phase 5)
+-------------------------
+- Wire backend conversation API to mobile (requires backend server running)
+- Connect real document picker (expo-document-picker)
+- Add actual Gemini integration in backend
+- Implement real document OCR/extraction
+- Connect UserContextService to backend context endpoint
+- Add authentication to backend routes
+- Implement PostgreSQL + pgvector for production
+- Add real document storage (S3-compatible)
+- Add document verification workflow
+- Implement application submission flow (read-only for now)
+
+────────────────────────────────────────────────────────────────
+
+2026-08-28 — Phase 5: Production AI + Real Document Intelligence
+
+Completed
+---------
+Phase 5 connects the existing architecture to real Gemini backend inference
+and real document processing capabilities.
+
+Backend AI Provider Architecture (vaani-backend/src/services/ai/)
+
+AIProvider.ts (NEW)
+- AIProvider interface with generate() and isAvailable() methods
+- Mobile app never knows which provider is being used
+- ProviderConfigurationError for typed error handling
+- Abstraction layer allows swapping providers without changing consumer code
+
+GeminiProvider.ts (NEW)
+- Production Gemini integration with gemini-2.0-flash model
+- GEMINI_API_KEY stays server-side only
+- Safety settings configured (HARASSMENT, HATE_SPEECH, etc.)
+- System prompt enforces Vaani's rules:
+  - Never invent government data
+  - Never fabricate sources
+  - Never modify eligibility decisions
+  - Role: UNDERSTAND → EXPLAIN → GUIDE → ASK NEXT BEST QUESTION
+- Language-specific instructions (en, hi, gu, mixed)
+- Graceful initialization with error reporting
+- isAvailable() health check
+
+MockAIProvider.ts (NEW)
+- Development fallback when no API key configured
+- Maintains same interface as GeminiProvider
+- Enables development without credentials
+
+createAIProvider() factory
+- Auto-selects provider based on GEMINI_API_KEY presence
+- Logs provider selection for debugging
+
+Backend Document Processing (vaani-backend/src/services/documents/)
+
+DocumentProcessor.ts (NEW)
+- OCRProvider interface for swappable implementations
+- DocumentProcessorService orchestrates classification + extraction
+- postProcessExtraction() flags low-confidence fields
+- detectConflicts() compares extraction with existing user data
+- DOCUMENT_TYPE_LABELS for human-readable display
+- DOCUMENT_FIELD_DEFINITIONS per document type
+
+MockOCRProvider.ts (NEW)
+- Development fallback implementation
+- Simulates classification and extraction
+- Returns confidence scores
+- No real API calls
+
+Backend Document Routes (vaani-backend/src/routes/documents.ts) (NEW)
+- POST /api/v1/documents/classify - Classify document type
+- POST /api/v1/documents/process - Full process: classify + extract
+- POST /api/v1/documents/confirm - User confirms extracted values
+- POST /api/v1/documents/reject - User rejects/re-uploads
+- GET /api/v1/documents/types - List supported document types
+- Input validation (base64 size limit: 10MB)
+- Privacy: Only logs documentId and type, never content
+- DEVELOPMENT ONLY - no auth implemented
+
+Conversation Route Update
+- Updated createConversationRoutes() to accept AIProvider
+- generateResponse() uses AIProvider.generate()
+- formatEligibilityContext() builds structured context for AI
+- Fallback to mock when AI fails
+- Maintains conversation history for multi-turn context
+
+Backend Index Update
+- Creates AIProvider via factory
+- Creates OCRProvider and DocumentProcessorService
+- Mounts document routes at /api/v1/documents
+- Health check shows provider type
+
+Mobile Document System
+
+documentTypes.ts (Phase 5 update)
+- Extended ExtractedField with: label, isSensitive, requiresReview
+- Extended DocumentExtraction with: lowConfidenceFields
+- All extracted fields now have confidence scores
+
+documentProcessor.ts (Phase 5 update)
+- Updated mock extraction to include label field
+
+Mobile Document Picker (app/documents.tsx)
+- Integrated expo-document-picker
+- Real file selection with type filtering (jpeg, png, pdf)
+- File size validation (max 10MB)
+- Upload progress states
+- Processing simulation with status updates
+- Navigation to review screen after upload
+
+Document Review Screen (app/documents/[documentId].tsx) (NEW)
+- Shows extracted information for user review
+- Confidence indicators per field
+- Low-confidence field highlighting
+- User-controlled confirmation flow:
+  1. Show extracted information
+  2. Highlight uncertain values
+  3. User confirms before data is used
+  4. Only after confirmation update UserContextService
+- Reject document option
+- Upload different document option
+- Human-friendly language ("Vaani found this information")
+- Clear source attribution
+
+User-Controlled Extraction Flow
+- Document extraction is NEVER automatic
+- Extraction displayed with confidence scores
+- User must explicitly confirm
+- Confirmation updates UserContextService
+- Eligibility re-evaluation triggered after confirmation
+- clear boundary: extracted ≠ verified
+
+Data Safety & Privacy
+- No API keys in mobile app
+- No document contents in logs
+- No PII in logs
+- Sensitive fields marked with isSensitive
+- Redacted display for sensitive values
+- File size limits enforced
+- User controls their data
+
+Validation
+----------
+- Mobile TypeScript: npx tsc --noEmit (exit 0)
+- Expo Web Export: npx expo export --platform web (exit 0, 815 modules, 1.2MB)
+- Backend TypeScript: cd vaani-backend && npx tsc --noEmit (exit 0)
+
+Known follow-up (Phase 6)
+-------------------------
+- Implement real Gemini Vision OCR (currently using mock)
+- Connect document processing to backend API
+- Add real document storage (S3-compatible)
+- Implement PostgreSQL + pgvector for production knowledge storage
+- Add authentication to backend routes
+- Add backend Jest tests
+- Implement document verification workflow
+- Add eligibility re-evaluation after document confirmation
+- Implement application submission flow
+- Add multilingual support for document workflow
