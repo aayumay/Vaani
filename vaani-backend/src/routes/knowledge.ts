@@ -1,6 +1,9 @@
 import { Router, Request, Response } from 'express';
 import { KnowledgeService } from '../services/knowledge/KnowledgeService';
 import { KnowledgeIngestionRequest } from '../types';
+import { trustedSourceRegistry } from '../services/knowledge';
+import { knowledgeFreshnessService } from '../services/knowledge';
+import { knowledgeConflictResolver } from '../services/knowledge';
 
 export function createKnowledgeRoutes(knowledgeService: KnowledgeService): Router {
   const router = Router();
@@ -116,6 +119,154 @@ export function createKnowledgeRoutes(knowledgeService: KnowledgeService): Route
       res.json(stats);
     } catch (error) {
       console.error('Get stats error:', error);
+      res.status(500).json({
+        message: 'Internal server error',
+      });
+    }
+  });
+
+  // ─────────────────────────────────────────────────────────────────────────────
+  // DEVELOPMENT ONLY - No authentication implemented yet
+  // These endpoints expose internal state and should not be used in production
+  // ─────────────────────────────────────────────────────────────────────────────
+
+  /**
+   * GET /api/v1/knowledge/admin/health
+   * DEVELOPMENT ONLY - Knowledge health check
+   */
+  router.get('/admin/health', async (_req: Request, res: Response) => {
+    try {
+      const store = knowledgeService.getStore();
+      const health = 'getHealth' in store && store.getHealth 
+        ? await store.getHealth() 
+        : { totalDocuments: 0, totalChunks: 0, trustStats: { official: 0, verified: 0, community: 0, demo: 0 }, freshnessStats: { fresh: 0, aging: 0, stale: 0, expired: 0 }, conflicts: 0 };
+      const trustStats = trustedSourceRegistry.getTrustStatistics();
+      const trustedDomains = trustedSourceRegistry.getTrustedDomains();
+
+      res.json({
+        ...health,
+        trustedDomains: {
+          count: trustedDomains.length,
+          official: trustStats.official,
+          verified: trustStats.verified,
+          community: trustStats.community,
+        },
+        note: 'DEVELOPMENT ONLY - No authentication implemented',
+      });
+    } catch (error) {
+      console.error('Health check error:', error);
+      res.status(500).json({
+        message: 'Internal server error',
+      });
+    }
+  });
+
+  /**
+   * GET /api/v1/knowledge/admin/sources
+   * DEVELOPMENT ONLY - List all sources with trust levels
+   */
+  router.get('/admin/sources', async (req: Request, res: Response) => {
+    try {
+      const store = knowledgeService.getStore();
+      const documents = await store.listDocuments({
+        trustLevel: req.query.trustLevel as string,
+        isDemo: req.query.isDemo === 'true' ? true : req.query.isDemo === 'false' ? false : undefined,
+        limit: 100,
+      });
+
+      const sources = documents.map(doc => ({
+        id: doc.id,
+        title: doc.title,
+        trustLevel: doc.source.trustLevel,
+        isDemo: doc.source.isDemo,
+        freshness: knowledgeFreshnessService.getFreshness({
+          lastVerifiedAt: doc.source.lastUpdated,
+          category: doc.category,
+          isDemo: doc.source.isDemo,
+        }),
+        category: doc.category,
+        lastUpdated: doc.source.lastUpdated,
+      }));
+
+      res.json({
+        sources,
+        note: 'DEVELOPMENT ONLY - No authentication implemented',
+      });
+    } catch (error) {
+      console.error('List sources error:', error);
+      res.status(500).json({
+        message: 'Internal server error',
+      });
+    }
+  });
+
+  /**
+   * GET /api/v1/knowledge/admin/trusted-domains
+   * DEVELOPMENT ONLY - List trusted domain registry
+   */
+  router.get('/admin/trusted-domains', async (_req: Request, res: Response) => {
+    const domains = trustedSourceRegistry.getTrustedDomains();
+    const stats = trustedSourceRegistry.getTrustStatistics();
+
+    res.json({
+      domains,
+      statistics: stats,
+      note: 'DEVELOPMENT ONLY - No authentication implemented',
+    });
+  });
+
+  /**
+   * POST /api/v1/knowledge/admin/validate-source
+   * DEVELOPMENT ONLY - Validate a source URL
+   */
+  router.post('/admin/validate-source', async (req: Request, res: Response) => {
+    try {
+      const { url } = req.body;
+
+      if (!url) {
+        return res.status(400).json({
+          valid: false,
+          error: 'URL is required',
+        });
+      }
+
+      const validation = trustedSourceRegistry.validateSource(url);
+
+      res.json({
+        ...validation,
+        note: 'DEVELOPMENT ONLY - No authentication implemented',
+      });
+    } catch (error) {
+      console.error('Validate source error:', error);
+      res.status(500).json({
+        message: 'Internal server error',
+      });
+    }
+  });
+
+  /**
+   * DELETE /api/v1/knowledge/admin/document/:id
+   * DEVELOPMENT ONLY - Delete a knowledge document
+   */
+  router.delete('/admin/document/:id', async (req: Request, res: Response) => {
+    try {
+      const store = knowledgeService.getStore();
+      const deleted = await store.deleteDocument(req.params.id);
+
+      if (!deleted) {
+        return res.status(404).json({
+          success: false,
+          message: 'Document not found',
+        });
+      }
+
+      res.json({
+        success: true,
+        message: 'Document deleted',
+        note: 'DEVELOPMENT ONLY - No authentication implemented',
+      });
+    } catch (error) {
+      console.error('Delete document error:', error);
       res.status(500).json({
         message: 'Internal server error',
       });

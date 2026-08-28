@@ -1,18 +1,18 @@
 /**
- * useVoice — Phase 2 upgrade.
+ * useVoice — Phase 2 upgrade with Phase 8 enhancements.
  *
- * New in Phase 2:
+ * Phase 2 additions:
  *   - Classifies intent before sending to backend
- *   - Builds minimal context via ContextBuilder (privacy-respecting)
+ *   - Builds minimal context via ContextBuilder
  *   - Sends conversation history for multi-turn awareness
- *   - Stores SourceCard data from AI response in ConversationMessage
+ *   - Stores SourceCard data from AI response
  *
- * Everything from Phase 1 preserved:
- *   - Voice state machine
- *   - STT / TTS services
- *   - Network monitoring
- *   - Error handling
- *   - Abort on unmount
+ * Phase 8 additions:
+ *   - Language detection and code-switching
+ *   - Voice command recognition for navigation
+ *   - Offline mode support with graceful degradation
+ *   - Error recovery patterns
+ *   - Request caching integration
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -21,6 +21,11 @@ import { postConversation } from '../../../services/api/conversationApi';
 import { postMockConversation } from '../../../services/api/mockConversationApi';
 import { ContextBuilder } from '../../../services/context/ContextBuilder';
 import { classifyIntent } from '../../../services/context/intentClassifier';
+import { languageService } from '../../../services/language/LanguageService';
+import { offlineManager } from '../../../services/network/OfflineManager';
+import { requestCache } from '../../../services/storage/RequestCache';
+import { errorRecovery } from '../../../services/errors/ErrorRecovery';
+import { voiceCommandService } from '../../../services/voice/VoiceCommandService';
 import { networkService } from '../../../services/network/networkService';
 import { createSpeechToTextService } from '../../../services/voice/speechToText/SpeechToTextService';
 import { createTextToSpeechService } from '../../../services/voice/textToSpeech/TextToSpeechService';
@@ -47,7 +52,9 @@ export interface UseVoiceResult {
   pendingTranscript: boolean;
   aiResponse: AIResponse | null;
   error: VaaniError | null;
+  errorInfo: ReturnType<typeof errorRecovery.getErrorInfo> | null;
   networkStatus: NetworkStatus;
+  isOffline: boolean;
 
   startListening: () => Promise<void>;
   stopListening: () => void;
@@ -55,9 +62,10 @@ export interface UseVoiceResult {
   sendTranscript: () => Promise<void>;
   retryListening: () => Promise<void>;
   resetError: () => void;
+  dismissError: () => void;
 }
 
-// ─── Singleton services (created once per app session) ────────────────────────
+// ─── Singleton services ────────────────────────────────────────────────────────
 const stt = createSpeechToTextService();
 const tts = createTextToSpeechService();
 const machine = createVoiceMachine();
@@ -76,11 +84,15 @@ export function useVoice(): UseVoiceResult {
   const [pendingTranscript, setPendingTranscript] = useState(machineCtx.pendingTranscript);
   const [aiResponse, setAiResponse] = useState<AIResponse | null>(null);
   const [error, setError] = useState<VaaniError | null>(null);
+  const [errorInfo, setErrorInfo] = useState<ReturnType<typeof errorRecovery.getErrorInfo> | null>(null);
   const [networkStatus, setNetworkStatus] = useState<NetworkStatus>(networkService.status);
+  const [isOffline, setIsOffline] = useState(false);
 
   const abortRef = useRef(false);
+  const sessionIdRef = useRef<string>(getSession().id);
 
-  // Subscribe to machine state changes
+  // ─── Subscribe to machine state ──────────────────────────────────────────
+
   useEffect(() => {
     const unsub = machine.subscribe((ctx) => {
       setVoiceState(ctx.state);
@@ -88,22 +100,50 @@ export function useVoice(): UseVoiceResult {
       setTranscriptLanguage(ctx.transcriptLanguage as LanguageCode);
       setTranscriptConfidence(ctx.transcriptConfidence);
       setPendingTranscript(ctx.pendingTranscript);
-      setError(ctx.error);
+      if (ctx.error) {
+        setError(ctx.error);
+        const info = errorRecovery.getErrorInfo(ctx.error.code);
+        setErrorInfo(info);
+      } else {
+        setError(null);
+        setErrorInfo(null);
+      }
     });
     return unsub;
   }, []);
 
-  // Subscribe to network status changes
+  // ─── Subscribe to network status ────────────────────────────────────────
+
   useEffect(() => {
-    const unsub = networkService.subscribe(setNetworkStatus);
+    const unsub = networkService.subscribe((status) => {
+      setNetworkStatus(status);
+      setIsOffline(status === 'offline');
+      
+      // Update offline manager
+      if (status === 'online') {
+        offlineManager.recordRequest(true);
+      } else {
+        offlineManager.recordRequest(false);
+      }
+    });
     networkService.startMonitoring();
+    offlineManager.startMonitoring();
+    
     return () => {
       unsub();
       networkService.stopMonitoring();
+      offlineManager.stopMonitoring();
     };
   }, []);
 
-  // Cleanup on unmount
+  // ─── Initialize services ─────────────────────────────────────────────────
+
+  useEffect(() => {
+    void requestCache.initialize();
+  }, []);
+
+  // ─── Cleanup on unmount ──────────────────────────────────────────────────
+
   useEffect(() => {
     abortRef.current = false;
     return () => {
@@ -113,9 +153,26 @@ export function useVoice(): UseVoiceResult {
     };
   }, []);
 
-  // ─── startListening ──────────────────────────────────────────────────────
+  // ─── Detect language from transcript ────────────────────────────────────
+
+  const detectLanguage = useCallback((text: string): LanguageCode => {
+    const detection = languageService.detect(text);
+    return detection.primaryLanguage;
+  }, []);
+
+  // ─── Check for voice commands ───────────────────────────────────────────
+
+  const checkVoiceCommand = useCallback((text: string): ReturnType<typeof voiceCommandService.recognize> | null => {
+    const command = voiceCommandService.recognize(text);
+    return command;
+  }, []);
+
+  // ─── startListening ─────────────────────────────────────────────────────
 
   const startListening = useCallback(async () => {
+    // Clear any previous errors
+    setError(null);
+    setErrorInfo(null);
     machine.send({ type: 'START_LISTENING' });
 
     try {
@@ -138,11 +195,13 @@ export function useVoice(): UseVoiceResult {
       });
     } catch (e) {
       if (abortRef.current) return;
-      machine.send({ type: 'ERROR', error: e as VaaniError });
+      const normalizedError = errorRecovery.normalizeError(e);
+      errorRecovery.recordError(normalizedError.code);
+      machine.send({ type: 'ERROR', error: normalizedError });
     }
   }, [transcriptLanguage]);
 
-  // ─── stopListening ───────────────────────────────────────────────────────
+  // ─── stopListening ──────────────────────────────────────────────────────
 
   const stopListening = useCallback(() => {
     stt.stopListening();
@@ -153,13 +212,39 @@ export function useVoice(): UseVoiceResult {
   const cancelListening = useCallback(() => {
     stt.cancelListening();
     machine.send({ type: 'CANCEL' });
+    setError(null);
+    setErrorInfo(null);
   }, []);
 
-  // ─── sendTranscript — Phase 2: with context + history ────────────────────
+  // ─── dismissError ───────────────────────────────────────────────────────
+
+  const dismissError = useCallback(() => {
+    machine.send({ type: 'RESET' });
+    setError(null);
+    setErrorInfo(null);
+  }, []);
+
+  // ─── sendTranscript — Phase 2+8: with context + offline support ─────────
 
   const sendTranscript = useCallback(async () => {
     const ctx = machine.getContext();
     if (!ctx.transcript.trim()) return;
+
+    // Check for voice commands first
+    const command = checkVoiceCommand(ctx.transcript);
+    if (command) {
+      // Voice command detected - handled by navigation layer
+      // For now, just acknowledge it
+      const greeting = "Voice command received. Use navigation buttons or say 'help' for assistance.";
+      addMessage({
+        text: greeting,
+        author: 'vaani',
+        kind: 'text',
+        language: transcriptLanguage,
+      });
+      await tts.speak(greeting, transcriptLanguage);
+      return;
+    }
 
     machine.send({ type: 'SEND_TO_AI' });
 
@@ -171,8 +256,31 @@ export function useVoice(): UseVoiceResult {
       ? ContextBuilder.build(detectedIntent)
       : undefined;
 
-    // Include recent conversation history for multi-turn awareness
+    // Include recent conversation history
     const history = getRecentHistory(10);
+
+    // ─── Check offline state ─────────────────────────────────────────────
+    
+    const offlineState = offlineManager.getState();
+    const capabilities = offlineManager.getCapabilities();
+    
+    if (!capabilities.canUseAI && !MOCK_AI) {
+      // Offline and not using mock - provide offline message
+      const offlineMessage = offlineManager.getOfflineMessage(ctx.transcript);
+      
+      addMessage({
+        text: offlineMessage,
+        author: 'vaani',
+        kind: 'text',
+        language: transcriptLanguage,
+        intent: detectedIntent,
+      });
+      
+      machine.send({ type: 'RESPONSE_READY' });
+      await tts.speak(offlineMessage, transcriptLanguage);
+      machine.send({ type: 'SPEAKING_DONE' });
+      return;
+    }
 
     const req: AIRequest = {
       message: ctx.transcript,
@@ -184,15 +292,20 @@ export function useVoice(): UseVoiceResult {
     };
 
     try {
-      const callApi = MOCK_AI ? postMockConversation : postConversation;
+      const callApi = MOCK_AI || !capabilities.canUseAI ? postMockConversation : postConversation;
+      const startTime = Date.now();
       const response = await callApi(req);
+      const duration = Date.now() - startTime;
+
+      // Record successful request
+      offlineManager.recordRequest(true, duration);
 
       if (abortRef.current) return;
 
       setAiResponse(response);
       machine.send({ type: 'RESPONSE_READY' });
 
-      // Store Vaani's response with sources and grounding info
+      // Store Vaani's response
       addMessage({
         text: response.message,
         author: 'vaani',
@@ -203,19 +316,30 @@ export function useVoice(): UseVoiceResult {
         isGrounded: response.isGrounded,
       });
 
-      await tts.speak(response.message, response.language);
+      // Check if TTS should speak
+      const prefs = userPreferences.getPreferences();
+      if (prefs.speakResponses && prefs.autoPlayVoice) {
+        await tts.speak(response.message, response.language);
+      }
+      
       if (abortRef.current) return;
-
       machine.send({ type: 'SPEAKING_DONE' });
     } catch (e) {
       if (abortRef.current) return;
-      machine.send({ type: 'ERROR', error: e as VaaniError });
+      
+      // Record failed request
+      offlineManager.recordRequest(false);
+      const normalizedError = errorRecovery.normalizeError(e);
+      errorRecovery.recordError(normalizedError.code);
+      machine.send({ type: 'ERROR', error: normalizedError });
     }
-  }, []);
+  }, [transcriptLanguage, checkVoiceCommand]);
 
   // ─── retryListening ──────────────────────────────────────────────────────
 
   const retryListening = useCallback(async () => {
+    setError(null);
+    setErrorInfo(null);
     machine.send({ type: 'START_LISTENING' });
 
     try {
@@ -238,14 +362,18 @@ export function useVoice(): UseVoiceResult {
       });
     } catch (e) {
       if (abortRef.current) return;
-      machine.send({ type: 'ERROR', error: e as VaaniError });
+      const normalizedError = errorRecovery.normalizeError(e);
+      errorRecovery.recordError(normalizedError.code);
+      machine.send({ type: 'ERROR', error: normalizedError });
     }
   }, [transcriptLanguage]);
 
-  // ─── resetError ──────────────────────────────────────────────────────────
+  // ─── resetError ─────────────────────────────────────────────────────────
 
   const resetError = useCallback(() => {
     machine.send({ type: 'RESET' });
+    setError(null);
+    setErrorInfo(null);
   }, []);
 
   return {
@@ -256,12 +384,18 @@ export function useVoice(): UseVoiceResult {
     pendingTranscript,
     aiResponse,
     error,
+    errorInfo,
     networkStatus,
+    isOffline,
     startListening,
     stopListening,
     cancelListening,
     sendTranscript,
     retryListening,
     resetError,
+    dismissError,
   };
 }
+
+// Import this at the bottom to avoid circular dependency
+import { userPreferences } from '../../../services/accessibility/AccessibilityService';

@@ -36,7 +36,7 @@ const DEMO_WELFARE_SOURCE: SourceCard = {
 
 // ─── Response templates ───────────────────────────────────────────────────────
 
-type LangMap = Record<LanguageCode, string>;
+type LangMap = Partial<Record<LanguageCode, string>>;
 type MockResponses = Record<string, { text: LangMap; sources: SourceCard[]; isGrounded: boolean }>;
 
 const responses: MockResponses = {

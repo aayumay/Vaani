@@ -1,7 +1,7 @@
 /**
- * VoicePanel — the main voice interaction widget.
+ * VoicePanel — Phase 8 enhancement.
  *
- * Consumes useVoice() and renders all voice states:
+ * Phase 2 states preserved:
  *   idle        → mic button, hint text
  *   listening   → animated waveform, "Listening..." label, cancel
  *   processing  → "Understanding..." with animated dots
@@ -10,8 +10,13 @@
  *   offline     → offline message
  *   cancelled   → reset to idle
  *
+ * Phase 8 enhancements:
+ *   - Better offline state handling
+ *   - Error recovery integration
+ *   - Interruptible speech (tap to stop)
+ *   - Accessibility improvements
+ *
  * TranscriptReview is overlaid when pendingTranscript is true.
- * This component has zero business logic — it only renders state.
  */
 
 import React, { useEffect, useRef } from 'react';
@@ -26,6 +31,7 @@ import {
 import { colors, shadow, spacing } from '../../../theme';
 import { useVoice } from '../hooks/useVoice';
 import { TranscriptReview } from './TranscriptReview';
+import { languageService } from '../../../services/language/LanguageService';
 
 interface Props {
   onConversationUpdated?: () => void;
@@ -39,6 +45,7 @@ export function VoicePanel({ onConversationUpdated }: Props) {
     transcriptConfidence,
     pendingTranscript,
     error,
+    errorInfo,
     networkStatus,
     startListening,
     stopListening,
@@ -46,6 +53,7 @@ export function VoicePanel({ onConversationUpdated }: Props) {
     sendTranscript,
     retryListening,
     resetError,
+    dismissError,
   } = useVoice();
 
   const listening = voiceState === 'listening';
@@ -89,28 +97,42 @@ export function VoicePanel({ onConversationUpdated }: Props) {
     }
   }, [voiceState, onConversationUpdated]);
 
-  // ─── Label ─────────────────────────────────────────────────────────────────
-  let promptLabel = 'Tap to speak';
-  if (listening) promptLabel = 'Listening...';
-  else if (processing) promptLabel = 'Understanding...';
-  else if (speaking) promptLabel = 'Vaani is responding...';
-  else if (isError) promptLabel = error?.userMessage ?? 'Something went wrong.';
-  else if (isOffline) promptLabel = "You're offline.";
+  // ─── Get localized prompt label ───────────────────────────────────────────
+  const promptLabel = (() => {
+    if (listening) return languageService.getErrorMessage('STT_FAILED').replace('I couldn\'t understand that. Please try again.', 'Listening...');
+    if (processing) return 'Understanding...';
+    if (speaking) return 'Vaani is responding...';
+    if (isError && errorInfo) return errorInfo.userMessage;
+    if (isError) return error?.userMessage ?? 'Something went wrong.';
+    if (isOffline) return "You're offline.";
+    return 'Tap to speak';
+  })();
 
   // ─── Mic button handler ────────────────────────────────────────────────────
   function handleMicPress() {
+    // Interruptible: tapping while speaking stops TTS
+    if (speaking) {
+      stopListening(); // This will also stop TTS via the service
+      return;
+    }
     if (isOffline) return;
-    if (isError) { resetError(); return; }
+    if (isError) { dismissError(); return; }
     if (listening) { stopListening(); return; }
-    if (processing || speaking) return;
+    if (processing) return;
     void startListening();
   }
 
   return (
     <View style={styles.panel}>
-      <Text style={styles.question}>What can I help you with?</Text>
+      <Text style={styles.question}>
+        {languageService.getGreeting()}
+      </Text>
 
-      <Text style={[styles.hint, isError && styles.hintError]}>
+      <Text 
+        style={[styles.hint, isError && styles.hintError, isOffline && styles.hintOffline]}
+        accessibilityRole="header"
+        accessibilityLabel={promptLabel}
+      >
         {promptLabel}
       </Text>
 
@@ -118,9 +140,10 @@ export function VoicePanel({ onConversationUpdated }: Props) {
       <Animated.View style={{ transform: [{ scale: pulse }] }}>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={promptLabel}
+          accessibilityLabel={`Voice input. ${promptLabel}`}
+          accessibilityHint={speaking ? "Tap to stop Vaani" : listening ? "Tap to stop listening" : "Tap to start voice input"}
           onPress={handleMicPress}
-          disabled={processing || speaking}
+          disabled={processing}
           style={[
             styles.mic,
             listening && styles.micListening,
@@ -132,7 +155,7 @@ export function VoicePanel({ onConversationUpdated }: Props) {
             <ProcessingDots />
           ) : (
             <Text style={styles.micGlyph}>
-              {listening ? '●' : speaking ? '◉' : '⌁'}
+              {speaking ? '◉' : listening ? '●' : '⌁'}
             </Text>
           )}
         </Pressable>
@@ -161,6 +184,7 @@ export function VoicePanel({ onConversationUpdated }: Props) {
       {listening && !pendingTranscript && (
         <Pressable
           accessibilityRole="button"
+          accessibilityLabel="Cancel listening"
           onPress={cancelListening}
           style={styles.cancelBtn}
         >
@@ -170,26 +194,38 @@ export function VoicePanel({ onConversationUpdated }: Props) {
 
       {/* Footer hint */}
       {!isError && !pendingTranscript && (
-        <Text style={styles.foot}>
+        <Text style={[styles.foot, isOffline && styles.footOffline]}>
           {isOffline
-            ? 'Connect to the internet to use Vaani.'
+            ? 'Connect to the internet to use all features.'
+            : speaking
+            ? 'Tap to stop'
             : voiceState === 'idle'
-            ? 'Speak naturally in Gujarati, Hindi, or English'
-            : isActive
-            ? 'Tap the mic to stop'
+            ? 'Speak in Gujarati, Hindi, or English'
             : ''}
         </Text>
       )}
 
-      {/* Error retry */}
+      {/* Error actions */}
       {isError && (
-        <Pressable
-          accessibilityRole="button"
-          onPress={resetError}
-          style={styles.retryBtn}
-        >
-          <Text style={styles.retryText}>Try again</Text>
-        </Pressable>
+        <View style={styles.errorActions}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Try again"
+            onPress={retryListening}
+            style={styles.retryBtn}
+          >
+            <Text style={styles.retryText}>Try again</Text>
+          </Pressable>
+          
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss"
+            onPress={dismissError}
+            style={styles.dismissBtn}
+          >
+            <Text style={styles.dismissText}>Dismiss</Text>
+          </Pressable>
+        </View>
       )}
     </View>
   );
@@ -257,6 +293,9 @@ const styles = StyleSheet.create({
   hintError: {
     color: colors.error,
   },
+  hintOffline: {
+    color: colors.muted,
+  },
   mic: {
     width: 116,
     height: 116,
@@ -309,8 +348,16 @@ const styles = StyleSheet.create({
     marginTop: 14,
     textAlign: 'center',
   },
-  retryBtn: {
+  footOffline: {
+    color: colors.muted,
+    fontStyle: 'italic',
+  },
+  errorActions: {
+    flexDirection: 'row',
     marginTop: spacing.md,
+    gap: spacing.sm,
+  },
+  retryBtn: {
     backgroundColor: colors.white,
     borderRadius: 14,
     paddingHorizontal: spacing.lg,
@@ -320,5 +367,16 @@ const styles = StyleSheet.create({
     color: colors.forest,
     fontSize: 14,
     fontWeight: '700',
+  },
+  dismissBtn: {
+    backgroundColor: colors.paper,
+    borderRadius: 14,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.sm,
+  },
+  dismissText: {
+    color: colors.muted,
+    fontSize: 14,
+    fontWeight: '600',
   },
 });

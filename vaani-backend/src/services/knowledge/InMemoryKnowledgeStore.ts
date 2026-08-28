@@ -7,7 +7,13 @@ import {
   LanguageCode,
   SourceMetadata
 } from '../../types';
-import { IKnowledgeStore } from './interfaces';
+import { 
+  IKnowledgeStore, 
+  TrustStatistics, 
+  FreshnessStatistics, 
+  KnowledgeHealth 
+} from './interfaces';
+import { knowledgeFreshnessService } from './KnowledgeFreshnessService';
 
 interface StoredDocument extends KnowledgeDocument {
   chunks: KnowledgeChunk[];
@@ -86,6 +92,8 @@ export class InMemoryKnowledgeStore implements IKnowledgeStore {
     language?: LanguageCode;
     limit?: number;
     offset?: number;
+    isDemo?: boolean;
+    trustLevel?: string;
   }): Promise<KnowledgeDocument[]> {
     let docs = Array.from(this.documents.values());
     
@@ -99,6 +107,16 @@ export class InMemoryKnowledgeStore implements IKnowledgeStore {
           ? d.language.includes(options.language!)
           : d.language === options.language
       );
+    }
+
+    // Phase 7: Filter by isDemo
+    if (options?.isDemo !== undefined) {
+      docs = docs.filter(d => d.source.isDemo === options.isDemo);
+    }
+
+    // Phase 7: Filter by trust level
+    if (options?.trustLevel) {
+      docs = docs.filter(d => d.source.trustLevel === options.trustLevel);
     }
     
     // Sort by updatedAt descending
@@ -173,6 +191,74 @@ export class InMemoryKnowledgeStore implements IKnowledgeStore {
     this.chunks.clear();
     this.embeddings.clear();
     this.documentIndex.clear();
+  }
+
+  // Phase 7: Trust statistics
+  async getTrustStatistics(): Promise<TrustStatistics> {
+    const stats: TrustStatistics = {
+      official: 0,
+      verified: 0,
+      community: 0,
+      demo: 0,
+    };
+
+    for (const doc of this.documents.values()) {
+      const level = doc.source.trustLevel;
+      if (level in stats) {
+        stats[level as keyof TrustStatistics]++;
+      }
+    }
+
+    return stats;
+  }
+
+  // Phase 7: Freshness statistics
+  async getFreshnessStatistics(): Promise<FreshnessStatistics> {
+    const stats: FreshnessStatistics = {
+      fresh: 0,
+      aging: 0,
+      stale: 0,
+      expired: 0,
+    };
+
+    for (const doc of this.documents.values()) {
+      const freshness = knowledgeFreshnessService.getFreshness({
+        lastVerifiedAt: doc.source.lastUpdated,
+        publishedAt: doc.source.effectiveDate,
+        category: doc.category,
+        isDemo: doc.source.isDemo,
+      });
+      stats[freshness.level]++;
+    }
+
+    return stats;
+  }
+
+  // Phase 7: Health check
+  async getHealth(): Promise<KnowledgeHealth> {
+    const trustStats = await this.getTrustStatistics();
+    const freshnessStats = await this.getFreshnessStatistics();
+
+    // Find last ingestion time
+    let lastIngestion: string | undefined;
+    let latestDate = new Date(0);
+
+    for (const doc of this.documents.values()) {
+      const docDate = new Date(doc.createdAt);
+      if (docDate > latestDate) {
+        latestDate = docDate;
+        lastIngestion = doc.createdAt;
+      }
+    }
+
+    return {
+      totalDocuments: this.documents.size,
+      totalChunks: this.chunks.size,
+      trustStats,
+      freshnessStats,
+      conflicts: 0, // TODO: Implement conflict tracking
+      lastIngestion,
+    };
   }
 
   private cosineSimilarity(a: number[], b: number[]): number {

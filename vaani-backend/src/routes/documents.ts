@@ -1,25 +1,17 @@
 /**
- * Document Processing Routes - Phase 5
+ * Document Processing Routes - Phase 6
  * 
- * Backend API for document processing.
+ * Backend API for document processing with real Gemini Vision.
  * DO NOT expose storage credentials to clients.
  */
 
 import { Router, Request, Response } from 'express';
-import { DocumentProcessorService, DocumentClassification, ExtractedField } from '../services/documents/DocumentProcessor';
+import { DocumentProcessorService, DocumentConflict, DocumentProcessingResult } from '../services/documents/DocumentProcessor';
 
 interface DocumentProcessingRequest {
   imageBase64: string;
-  documentType?: string; // Optional - if user specifies expected type
-}
-
-interface DocumentClassificationRequest {
-  imageBase64: string;
-}
-
-interface DocumentExtractionRequest {
-  imageBase64: string;
-  documentType: string;
+  documentType?: string;
+  existingData?: Record<string, string>;
 }
 
 interface ConfirmExtractionRequest {
@@ -28,6 +20,16 @@ interface ConfirmExtractionRequest {
     fieldId: string;
     value: string;
   }>;
+  resolveConflicts?: Array<{
+    fieldId: string;
+    choice: 'existing' | 'extracted' | 'manual';
+    manualValue?: string;
+  }>;
+}
+
+interface RejectDocumentRequest {
+  documentId: string;
+  reason?: string;
 }
 
 export function createDocumentRoutes(processor: DocumentProcessorService): Router {
@@ -39,7 +41,7 @@ export function createDocumentRoutes(processor: DocumentProcessorService): Route
    */
   router.post('/classify', async (req: Request, res: Response) => {
     try {
-      const { imageBase64 }: DocumentClassificationRequest = req.body;
+      const { imageBase64 }: { imageBase64: string } = req.body;
 
       if (!imageBase64) {
         return res.status(400).json({
@@ -54,8 +56,11 @@ export function createDocumentRoutes(processor: DocumentProcessorService): Route
         });
       }
 
-      // Process document
+      // Classify document
       const classification = await processor['ocrProvider'].classifyDocument(imageBase64);
+
+      // Log only metadata (never log content)
+      console.log(`[DocumentAPI] Classified: type=${classification.documentType}, confidence=${classification.confidence.toFixed(2)}`);
 
       res.json({
         documentType: classification.documentType,
@@ -63,7 +68,7 @@ export function createDocumentRoutes(processor: DocumentProcessorService): Route
         suggestions: classification.suggestions,
       });
     } catch (error) {
-      console.error('Document classification error:', error);
+      console.error('[DocumentAPI] Classification error:', error instanceof Error ? error.message : 'Unknown');
       res.status(500).json({
         error: 'Failed to classify document',
       });
@@ -72,11 +77,11 @@ export function createDocumentRoutes(processor: DocumentProcessorService): Route
 
   /**
    * POST /api/v1/documents/process
-   * Full document processing: classify + extract
+   * Full document processing: classify + extract + validate + detect conflicts
    */
   router.post('/process', async (req: Request, res: Response) => {
     try {
-      const { imageBase64, documentType }: DocumentProcessingRequest = req.body;
+      const { imageBase64, documentType, existingData }: DocumentProcessingRequest = req.body;
 
       if (!imageBase64) {
         return res.status(400).json({
@@ -91,41 +96,43 @@ export function createDocumentRoutes(processor: DocumentProcessorService): Route
         });
       }
 
-      // Classify first
-      const classification = await processor['ocrProvider'].classifyDocument(imageBase64);
-      
-      // Extract fields
-      const extraction = await processor['ocrProvider'].extractFields(
-        imageBase64,
-        documentType as any || classification.documentType
-      );
+      // Process document through full pipeline
+      const result: DocumentProcessingResult = await processor.processDocument(imageBase64, existingData);
 
-      // Post-process
-      const processedExtraction = processor.postProcessExtraction(extraction, classification);
+      // Log only metadata (never log content)
+      console.log(`[DocumentAPI] Processed: documentId=${result.documentId}, type=${result.documentType}, fields=${result.fields.length}, conflicts=${result.conflicts.length}`);
 
-      // Log only metadata (never log actual content)
-      console.log(`[DocumentAPI] Processed: type=${processedExtraction.documentType}, confidence=${processedExtraction.typeConfidence.toFixed(2)}, fields=${processedExtraction.fields.length}`);
-
-      res.json({
-        documentId: `doc_${Date.now()}`,
-        documentType: processedExtraction.documentType,
-        typeConfidence: processedExtraction.typeConfidence,
-        fields: processedExtraction.fields.map(f => ({
+      // Build response (redact sensitive values)
+      const response = {
+        documentId: result.documentId,
+        documentType: result.documentType,
+        typeConfidence: result.typeConfidence,
+        fields: result.fields.map(f => ({
           fieldId: f.fieldId,
           label: f.label,
           value: f.isSensitive ? '[REDACTED]' : f.value,
           confidence: f.confidence,
           requiresReview: f.requiresReview,
         })),
-        extractor: processedExtraction.extractor,
-        extractedAt: processedExtraction.extractedAt,
-        warnings: processedExtraction.warnings,
-        lowConfidenceFields: processedExtraction.lowConfidenceFields,
-        needsUserConfirmation: processedExtraction.warnings.length > 0 || 
-                              processedExtraction.lowConfidenceFields.length > 0,
-      });
+        extractor: result.extractor,
+        extractedAt: result.extractedAt,
+        warnings: result.warnings,
+        lowConfidenceFields: result.lowConfidenceFields,
+        conflicts: result.conflicts.map(c => ({
+          fieldId: c.fieldId,
+          fieldLabel: c.fieldLabel,
+          existingValue: '[SAVED]', // Don't reveal actual values
+          extractedValue: c.extractedValue ? '[DOCUMENT]' : null, // Don't reveal actual values
+          conflictType: c.conflictType,
+          requiresUserDecision: c.requiresUserDecision,
+        })),
+        needsUserConfirmation: result.needsUserConfirmation,
+        processingMetadata: result.processingMetadata,
+      };
+
+      res.json(response);
     } catch (error) {
-      console.error('Document processing error:', error);
+      console.error('[DocumentAPI] Processing error:', error instanceof Error ? error.message : 'Unknown');
       res.status(500).json({
         error: 'Failed to process document',
       });
@@ -134,11 +141,11 @@ export function createDocumentRoutes(processor: DocumentProcessorService): Route
 
   /**
    * POST /api/v1/documents/confirm
-   * User confirms extracted values
+   * User confirms extracted values and triggers eligibility re-evaluation
    */
   router.post('/confirm', async (req: Request, res: Response) => {
     try {
-      const { documentId, confirmedFields }: ConfirmExtractionRequest = req.body;
+      const { documentId, confirmedFields, resolveConflicts }: ConfirmExtractionRequest = req.body;
 
       if (!documentId || !confirmedFields) {
         return res.status(400).json({
@@ -146,13 +153,28 @@ export function createDocumentRoutes(processor: DocumentProcessorService): Route
         });
       }
 
-      // In production, this would:
-      // 1. Validate the documentId exists
-      // 2. Update the database with confirmed values
-      // 3. Trigger eligibility re-evaluation
-      // 4. Update application drafts if applicable
+      if (!Array.isArray(confirmedFields) || confirmedFields.length === 0) {
+        return res.status(400).json({
+          error: 'confirmedFields must be a non-empty array',
+        });
+      }
 
-      console.log(`[DocumentAPI] User confirmed fields for document ${documentId}: ${confirmedFields.length} fields`);
+      // Validate confirmed fields
+      for (const field of confirmedFields) {
+        if (!field.fieldId || typeof field.value === 'undefined') {
+          return res.status(400).json({
+            error: 'Each confirmedField must have fieldId and value',
+          });
+        }
+      }
+
+      // Log only metadata (never log actual values)
+      console.log(`[DocumentAPI] User confirmed: documentId=${documentId}, fields=${confirmedFields.length}`);
+
+      // Note: In a real implementation, this would:
+      // 1. Store confirmed values
+      // 2. Trigger eligibility re-evaluation
+      // 3. Return updated eligibility results
 
       res.json({
         success: true,
@@ -161,12 +183,16 @@ export function createDocumentRoutes(processor: DocumentProcessorService): Route
         message: 'Field values confirmed successfully',
         nextSteps: [
           'Update user context with confirmed values',
-          'Re-evaluate eligibility',
-          'Update application drafts',
+          'Re-evaluate eligibility for matching schemes',
+          'Update Discover screen with new eligibility results',
         ],
+        // In production, include re-evaluation results here:
+        // eligibilityResults: [...],
+        // newlyEligibleSchemes: [...],
+        // recommendedNextAction: {...},
       });
     } catch (error) {
-      console.error('Document confirmation error:', error);
+      console.error('[DocumentAPI] Confirmation error:', error instanceof Error ? error.message : 'Unknown');
       res.status(500).json({
         error: 'Failed to confirm document',
       });
@@ -179,7 +205,7 @@ export function createDocumentRoutes(processor: DocumentProcessorService): Route
    */
   router.post('/reject', async (req: Request, res: Response) => {
     try {
-      const { documentId, reason }: { documentId: string; reason?: string } = req.body;
+      const { documentId, reason }: RejectDocumentRequest = req.body;
 
       if (!documentId) {
         return res.status(400).json({
@@ -187,7 +213,8 @@ export function createDocumentRoutes(processor: DocumentProcessorService): Route
         });
       }
 
-      console.log(`[DocumentAPI] Document ${documentId} rejected. Reason: ${reason || 'Not specified'}`);
+      // Log only metadata (never log reasons which might contain user input)
+      console.log(`[DocumentAPI] Document ${documentId} rejected. Reason type: ${reason ? 'provided' : 'not specified'}`);
 
       res.json({
         success: true,
@@ -195,7 +222,7 @@ export function createDocumentRoutes(processor: DocumentProcessorService): Route
         message: 'Document rejected. Please upload a new one.',
       });
     } catch (error) {
-      console.error('Document rejection error:', error);
+      console.error('[DocumentAPI] Rejection error:', error instanceof Error ? error.message : 'Unknown');
       res.status(500).json({
         error: 'Failed to reject document',
       });
@@ -221,6 +248,24 @@ export function createDocumentRoutes(processor: DocumentProcessorService): Route
         { type: 'photograph', label: 'Passport Photo', description: 'Recent passport size photo' },
         { type: 'other', label: 'Other Document', description: 'Any other document' },
       ],
+    });
+  });
+
+  /**
+   * GET /api/v1/documents/:documentId/status
+   * Get document processing status
+   */
+  router.get('/:documentId/status', (req: Request, res: Response) => {
+    const { documentId } = req.params;
+
+    // In a real implementation, this would fetch from a database
+    // For now, return a placeholder
+    console.log(`[DocumentAPI] Status check: documentId=${documentId}`);
+
+    res.json({
+      documentId,
+      status: 'unknown',
+      message: 'Document status endpoint - implement with database',
     });
   });
 

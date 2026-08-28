@@ -237,6 +237,7 @@ export class InMemorySchemeStore implements ISchemeStore {
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
         isDemo: true,
+        version: '1.0.0',
       },
       {
         id: uuidv4(),
@@ -328,6 +329,7 @@ export class InMemorySchemeStore implements ISchemeStore {
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
         isDemo: true,
+        version: '1.0.0',
       },
       {
         id: uuidv4(),
@@ -391,6 +393,7 @@ export class InMemorySchemeStore implements ISchemeStore {
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
         isDemo: true,
+        version: '1.0.0',
       },
     ];
 

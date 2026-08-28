@@ -1,5 +1,39 @@
 import { KnowledgeDocument, KnowledgeChunk, KnowledgeEmbedding, KnowledgeCategory, LanguageCode } from '../../types';
 
+// Phase 7: Extended interfaces with provenance and trust
+
+export interface ChunkProvenance {
+  documentId: string;
+  sourceId: string;
+  page?: number;
+  section?: string;
+  language: LanguageCode;
+  chunkIndex: number;
+}
+
+export interface TrustStatistics {
+  official: number;
+  verified: number;
+  community: number;
+  demo: number;
+}
+
+export interface FreshnessStatistics {
+  fresh: number;
+  aging: number;
+  stale: number;
+  expired: number;
+}
+
+export interface KnowledgeHealth {
+  totalDocuments: number;
+  totalChunks: number;
+  trustStats: TrustStatistics;
+  freshnessStats: FreshnessStatistics;
+  conflicts: number;
+  lastIngestion?: string;
+}
+
 export interface IKnowledgeStore {
   initialize(): Promise<void>;
   
@@ -13,6 +47,8 @@ export interface IKnowledgeStore {
     language?: LanguageCode;
     limit?: number;
     offset?: number;
+    isDemo?: boolean;
+    trustLevel?: string;
   }): Promise<KnowledgeDocument[]>;
   
   // Chunk operations
@@ -30,5 +66,8 @@ export interface IKnowledgeStore {
   // Utility
   getDocumentCount(): Promise<number>;
   getChunkCount(): Promise<number>;
+  getTrustStatistics?(): Promise<TrustStatistics>;
+  getFreshnessStatistics?(): Promise<FreshnessStatistics>;
+  getHealth?(): Promise<KnowledgeHealth>;
   clear(): Promise<void>;
 }

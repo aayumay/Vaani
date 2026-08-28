@@ -4,7 +4,26 @@
 // ─── Core domain models (Phase 1 — unchanged) ────────────────────────────────
 
 export type Language = 'English' | 'Hindi' | 'Gujarati';
-export type LanguageCode = 'en' | 'hi' | 'gu' | 'mixed';
+
+// ─── Phase 9: Extended Language Codes ───────────────────────────────────────
+// Supports all major Indian languages with code-switching
+
+export type LanguageCode = 
+  | 'en'    // English
+  | 'hi'    // Hindi
+  | 'gu'    // Gujarati
+  | 'mr'    // Marathi
+  | 'bn'    // Bengali
+  | 'pa'    // Punjabi
+  | 'ta'    // Tamil
+  | 'te'    // Telugu
+  | 'kn'    // Kannada
+  | 'ml'    // Malayalam
+  | 'or'    // Odia
+  | 'as'    // Assamese
+  | 'ur'    // Urdu
+  | 'bho'   // Bhojpuri
+  | 'mixed'; // Code-switched/multilingual
 
 export type VoiceState =
   | 'idle'
@@ -62,6 +81,58 @@ export interface SpeechResult {
   transcript: string;
   language: LanguageCode;
   confidence: number;
+}
+
+// ─── Phase 9: Extended Language Metadata ────────────────────────────────────
+
+export interface LanguageMetadata {
+  code: LanguageCode;
+  name: string;
+  nativeName: string;
+  script: 'latin' | 'devanagari' | 'gujarati' | 'tamil' | 'telugu' | 'kannada' | 'malayalam' | 'bengali' | 'oriya' | 'punjabi' | 'arabic';
+  sttSupported: boolean;
+  ttsSupported: boolean;
+  sttLocale: string;
+  ttsLocale: string;
+  fallbackLanguage: LanguageCode;
+  isIndic: boolean;
+  romanizedSupported: boolean;
+}
+
+export interface LanguageCapability {
+  conversation: boolean;  // Can understand and generate
+  detection: boolean;     // Can be detected
+  stt: boolean;          // Has native STT
+  tts: boolean;          // Has native TTS
+}
+
+export interface LanguageDetectionResult {
+  primaryLanguage: LanguageCode;
+  detectedLanguages: LanguageCode[];
+  secondaryLanguages: LanguageCode[];
+  confidence: number;
+  isMixed: boolean;
+  isRomanized: boolean;
+  script: 'latin' | 'devanagari' | 'gujarati' | 'tamil' | 'telugu' | 'kannada' | 'malayalam' | 'bengali' | 'oriya' | 'punjabi' | 'arabic' | 'mixed' | 'unknown';
+  responseLanguage: LanguageCode;
+  detectionReason: string;
+  breakdown: Partial<Record<LanguageCode, number>>;
+}
+
+export interface LanguagePreference {
+  preferred: LanguageCode;
+  fallback: LanguageCode;
+  autoDetect: boolean;
+  speakResponses: boolean;
+  uiLanguage: LanguageCode;
+}
+
+export interface MultilingualMetadata {
+  primary: LanguageCode;
+  secondary: LanguageCode[];
+  mixed: boolean;
+  romanized: boolean;
+  responseLanguage: LanguageCode;
 }
 
 export type VaaniErrorCode =

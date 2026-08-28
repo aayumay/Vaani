@@ -46,6 +46,16 @@ export interface SourceCard {
   lastUpdated?: string;
   trustLevel: TrustLevel;
   isDemo: boolean;
+  // Phase 7: Enhanced metadata
+  sourceType?: SourceType;
+  organization?: string;
+  publishedAt?: string;
+  lastVerifiedAt?: string;
+  expiresAt?: string;
+  version?: string;
+  freshnessLevel?: 'fresh' | 'aging' | 'stale' | 'expired';
+  pageNumber?: number;
+  section?: string;
 }
 
 export interface KnowledgeDocument {
@@ -149,6 +159,9 @@ export interface EligibilityCriteria {
   description: string;
   rules: EligibilityRule[];
   priority: number; // Lower = higher priority
+  // Phase 7: Source reference for explainability
+  sourceDocumentId?: string;
+  sourceTrust?: 'official' | 'verified' | 'community' | 'unknown';
 }
 
 export interface Scheme {
@@ -173,6 +186,11 @@ export interface Scheme {
   createdAt: string;
   updatedAt: string;
   isDemo: boolean;
+  // Phase 7: Scheme versioning
+  version: string;
+  effectiveFrom?: string;
+  effectiveUntil?: string;
+  sourceDocumentId?: string; // Links to authoritative KnowledgeDocument
 }
 
 // ─── User Context Types ────────────────────────────────────────────────────────
