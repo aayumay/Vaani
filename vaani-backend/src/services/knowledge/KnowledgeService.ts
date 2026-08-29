@@ -98,13 +98,14 @@ export class KnowledgeService {
   }
 
   private getLanguageNote(language: LanguageCode): string {
-    const notes: Record<LanguageCode, string> = {
+    const notes: Partial<Record<LanguageCode, string>> = {
       en: 'Information is in English.',
       hi: 'Respond in Hindi as the user is communicating in Hindi.',
       gu: 'Respond in Gujarati as the user is communicating in Gujarati.',
+      mr: 'Respond in Marathi as the user is communicating in Marathi.',
       mixed: 'Respond in the language the user is using.',
     };
-    return notes[language] || '';
+    return notes[language] || notes.en || '';
   }
 
   /**

@@ -23,10 +23,10 @@ const MOCK_APPLICATIONS: ApplicationDraft[] = [
     userId: 'current-user',
     status: 'incomplete',
     fields: [
-      { fieldId: 'name', label: 'Full Name', value: 'Aayush Kumar', source: 'document_extraction', confidence: 0.95, required: true, editable: true },
-      { fieldId: 'class', label: 'Current Class', value: '10', source: 'user_context', confidence: 1.0, required: true, editable: true },
-      { fieldId: 'school', label: 'School Name', value: undefined, source: 'unknown', confidence: 0, required: true, editable: true },
-      { fieldId: 'income', label: 'Annual Family Income', value: undefined, source: 'unknown', confidence: 0, required: true, editable: true },
+      { fieldId: 'name', label: 'Full Name', value: 'Aayush Kumar', source: 'confirmed_document', sourceDescription: 'Confirmed document', confidence: 0.95, required: true, editable: true },
+      { fieldId: 'class', label: 'Current Class', value: '10', source: 'user', sourceDescription: 'Your profile', confidence: 1.0, required: true, editable: true },
+      { fieldId: 'school', label: 'School Name', value: undefined, source: 'unknown', sourceDescription: 'Not provided', confidence: 0, required: true, editable: true },
+      { fieldId: 'income', label: 'Annual Family Income', value: undefined, source: 'unknown', sourceDescription: 'Not provided', confidence: 0, required: true, editable: true },
     ],
     missingFields: ['School Name', 'Annual Family Income'],
     requiredDocuments: [

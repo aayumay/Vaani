@@ -31,6 +31,12 @@ export type VoiceCommandType =
   | 'STOP_SPEAKING'
   | 'HELP'
   | 'SWITCH_LANGUAGE'
+  // Phase 11: Application-specific commands
+  | 'CONTINUE_APPLICATION'
+  | 'REVIEW_APPLICATION'
+  | 'UPLOAD_DOCUMENT'
+  | 'CHECK_ELIGIBILITY'
+  | 'SHOW_MISSING_INFORMATION'
   | 'UNKNOWN';
 
 export interface VoiceCommand {
@@ -43,7 +49,7 @@ export interface VoiceCommand {
 
 export interface NavigationAction {
   screen?: string;
-  action: 'navigate' | 'goBack' | 'repeat' | 'stop' | 'help' | 'switchLanguage';
+  action: 'navigate' | 'goBack' | 'repeat' | 'stop' | 'help' | 'switchLanguage' | 'showMissing';
   command: VoiceCommandType;
 }
 
@@ -87,26 +93,87 @@ const COMMAND_PATTERNS: CommandPattern[] = [
     priority: 80,
   },
   
-  // OPEN_DOCUMENTS
+  // OPEN_DOCUMENTS - Phase 10: Extended multilingual patterns
   {
     type: 'OPEN_DOCUMENTS',
     patterns: [
       /^(documents?|doc|dok|dokyo)$/i,
       /^(documents dikhao|documents dikhaye|documents dikhao|open documents|show documents)$/i,
-      /^(mera documents|my documents|documents dekhana)$/i,
+      /^(mera documents|my documents|documents dekhana|mara documents|mari documents)$/i,
+      /^(documents batavo|documents batau|documents dikhau)$/i,
+      /^(humra documents|hamara documents|apna documents)$/i,
     ],
     priority: 70,
   },
   
-  // OPEN_APPLICATIONS
+  // OPEN_APPLICATIONS - Phase 11: Extended multilingual patterns
   {
     type: 'OPEN_APPLICATIONS',
     patterns: [
       /^(applications?|application|app)$/i,
       /^(applications dikhao|show applications|my applications|mera applications)$/i,
       /^(application form|forms|apply|apply karna)$/i,
+      /^(mara applications|mari applications|humra applications)$/i,
+      /^(application open karo|applications kholo|app kholo)$/i,
     ],
     priority: 70,
+  },
+  
+  // Phase 11: Application-specific commands
+  // CONTINUE_APPLICATION
+  {
+    type: 'CONTINUE_APPLICATION',
+    patterns: [
+      /^(continue|continue application|continue my application)$/i,
+      /^(application continue karo|aage badho|continue karo)$/i,
+      /^(application chalu karo|mari application chalu karo)$/i,
+      /^(scholarship application continue karo|application aage le jao)$/i,
+    ],
+    priority: 75,
+  },
+  
+  // REVIEW_APPLICATION
+  {
+    type: 'REVIEW_APPLICATION',
+    patterns: [
+      /^(review|review application|check application)$/i,
+      /^(application dekho|application check karo)$/i,
+      /^(my application|dekhana|application dikhao)$/i,
+    ],
+    priority: 70,
+  },
+  
+  // UPLOAD_DOCUMENT (for application)
+  {
+    type: 'UPLOAD_DOCUMENT',
+    patterns: [
+      /^(upload document|document upload|upload karna)$/i,
+      /^(document dalo|document lagavo)$/i,
+      /^(documents add karo|paper upload karo)$/i,
+    ],
+    priority: 65,
+  },
+  
+  // CHECK_ELIGIBILITY
+  {
+    type: 'CHECK_ELIGIBILITY',
+    patterns: [
+      /^(check eligibility|eligibility dekho|paltrika check)$/i,
+      /^(eligibility kya hai|am I eligible|paltrika)$/i,
+      /^(paltrika jano|eligibility verify karo)$/i,
+    ],
+    priority: 60,
+  },
+  
+  // SHOW_MISSING_INFORMATION
+  {
+    type: 'SHOW_MISSING_INFORMATION',
+    patterns: [
+      /^(show missing|missing information|kya kami hai)$/i,
+      /^(kya chahiye|kyu kami hai|information kami)$/i,
+      /^(missing batavo|kam che|dekho ki kya kami bacha)$/i,
+    ],
+    priority: 55,
   },
   
   // OPEN_ACTIONS
@@ -120,7 +187,7 @@ const COMMAND_PATTERNS: CommandPattern[] = [
     priority: 65,
   },
   
-  // OPEN_DISCOVER
+  // OPEN_DISCOVER - Phase 10: Extended multilingual patterns
   {
     type: 'OPEN_DISCOVER',
     patterns: [
@@ -128,6 +195,8 @@ const COMMAND_PATTERNS: CommandPattern[] = [
       /^(schemes?|scheme dikhao|government schemes|schemes dikhao)$/i,
       /^(discover|explore|show scholarships|find scholarships)$/i,
       /^(koi scholarship|scholarship che|scholarship hai|scholarship maate)$/i,
+      /^(scholarship|sahiayak|schemes dikhao|scholarship dikhau)$/i,
+      /^(humke scholarship|bhok scholarship|scholarship mil sakela)$/i,
     ],
     priority: 60,
   },
@@ -303,6 +372,41 @@ export class VoiceCommandService {
         return {
           action: 'switchLanguage',
           command: 'SWITCH_LANGUAGE',
+        };
+      
+      // Phase 11: Application-specific actions
+      case 'CONTINUE_APPLICATION':
+        return {
+          screen: 'applications',
+          action: 'navigate',
+          command: 'CONTINUE_APPLICATION',
+        };
+        
+      case 'REVIEW_APPLICATION':
+        return {
+          screen: 'applications',
+          action: 'navigate',
+          command: 'REVIEW_APPLICATION',
+        };
+        
+      case 'UPLOAD_DOCUMENT':
+        return {
+          screen: 'documents',
+          action: 'navigate',
+          command: 'UPLOAD_DOCUMENT',
+        };
+        
+      case 'CHECK_ELIGIBILITY':
+        return {
+          screen: 'eligibility',
+          action: 'navigate',
+          command: 'CHECK_ELIGIBILITY',
+        };
+        
+      case 'SHOW_MISSING_INFORMATION':
+        return {
+          action: 'showMissing',
+          command: 'SHOW_MISSING_INFORMATION',
         };
         
       default:

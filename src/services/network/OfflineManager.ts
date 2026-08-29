@@ -92,6 +92,20 @@ export class OfflineManager {
   }
 
   /**
+   * Check if currently online (convenience method)
+   */
+  isOnline(): boolean {
+    return this._state.connection === 'online' && this._state.backendHealthy;
+  }
+
+  /**
+   * Check if currently offline
+   */
+  isOffline(): boolean {
+    return this._state.connection === 'offline' || !this._state.backendHealthy;
+  }
+
+  /**
    * Subscribe to state changes
    */
   subscribe(listener: (state: OfflineState) => void): () => void {

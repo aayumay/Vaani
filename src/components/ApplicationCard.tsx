@@ -2,7 +2,7 @@ import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { colors, spacing } from '../theme';
 import type { ApplicationDraft } from '../features/applications';
-import { getStatusLabel, getStatusColor, calculateApplicationProgress } from '../features/applications';
+import { getStatusLabel, getStatusColor, calculateApplicationProgress, getEligibilityStatusLabel } from '../features/applications';
 
 interface ApplicationCardProps {
   application: ApplicationDraft;
@@ -12,6 +12,7 @@ interface ApplicationCardProps {
 
 /**
  * ApplicationCard — shows application draft status and progress
+ * Phase 11: Enhanced with canSubmit status and eligibility info
  */
 export function ApplicationCard({ application, onPress, onContinue }: ApplicationCardProps) {
   const statusColor = getStatusColor(application.status);
@@ -20,7 +21,12 @@ export function ApplicationCard({ application, onPress, onContinue }: Applicatio
   const percentage = `${progress.percentage}%`;
 
   const isCompleted = application.status === 'submitted';
-  const isReady = application.status === 'ready_for_review';
+  const isReadyToSubmit = application.status === 'ready_to_submit';
+  const isReadyForReview = application.status === 'ready_for_review';
+
+  // Phase 11: Eligibility status display
+  const eligibilityStatus = application.eligibility?.status;
+  const eligibilityLabel = eligibilityStatus ? getEligibilityStatusLabel(eligibilityStatus) : null;
 
   return (
     <TouchableOpacity
@@ -33,12 +39,23 @@ export function ApplicationCard({ application, onPress, onContinue }: Applicatio
         <View style={[styles.statusBadge, { backgroundColor: statusColor + '20' }]}>
           <Text style={[styles.statusText, { color: statusColor }]}>{statusLabel}</Text>
         </View>
-        {isReady && (
+        {isReadyToSubmit && (
+          <Text style={styles.readyTag}>Ready to submit</Text>
+        )}
+        {isReadyForReview && !isReadyToSubmit && (
           <Text style={styles.readyTag}>Ready to review</Text>
         )}
       </View>
 
       <Text style={styles.schemeName}>{application.schemeName}</Text>
+
+      {/* Phase 11: Eligibility status */}
+      {eligibilityLabel && (
+        <View style={styles.eligibilityRow}>
+          <Text style={styles.eligibilityLabel}>Eligibility:</Text>
+          <Text style={styles.eligibilityValue}>{eligibilityLabel}</Text>
+        </View>
+      )}
 
       <View style={styles.progressSection}>
         <View style={styles.progressHeader}>
@@ -52,27 +69,38 @@ export function ApplicationCard({ application, onPress, onContinue }: Applicatio
         </View>
       </View>
 
-      {progress.missingCount > 0 && (
+      {progress.missingRequiredCount > 0 && (
         <Text style={styles.missingText}>
-          {progress.missingCount} required field{progress.missingCount > 1 ? 's' : ''} missing
+          {progress.missingRequiredCount} required field{progress.missingRequiredCount > 1 ? 's' : ''} missing
         </Text>
       )}
 
       <View style={styles.docsRow}>
         <Text style={styles.docsText}>
-          {progress.verifiedDocs} of {progress.totalDocs} documents verified
+          {progress.verifiedDocs + progress.presentDocs} of {progress.totalDocs} documents
+          {progress.verifiedDocs > 0 && ` (${progress.verifiedDocs} verified)`}
         </Text>
-        {progress.verifiedDocs < progress.totalDocs && (
+        {!progress.allDocsPresent && (
           <Text style={styles.docsWarning}>
-            · {progress.totalDocs - progress.verifiedDocs} need verification
+            · {progress.totalDocs - progress.presentDocs - progress.verifiedDocs} missing
           </Text>
         )}
       </View>
 
+      {/* Phase 11: Show what changed if there are eligibility changes */}
+      {application.eligibilityChanges && application.eligibilityChanges.length > 0 && (
+        <View style={styles.changesSection}>
+          <Text style={styles.changesTitle}>Recent changes:</Text>
+          {application.eligibilityChanges.slice(-2).map((change, idx) => (
+            <Text key={idx} style={styles.changeText}>{change.description}</Text>
+          ))}
+        </View>
+      )}
+
       {!isCompleted && onContinue && (
         <TouchableOpacity style={styles.continueButton} onPress={onContinue}>
           <Text style={styles.continueText}>
-            {isReady ? 'Review Application' : 'Continue'}
+            {isReadyToSubmit ? 'Prepare to Submit' : isReadyForReview ? 'Review Application' : 'Continue'}
           </Text>
           <Text style={styles.chevron}>›</Text>
         </TouchableOpacity>
@@ -118,7 +146,22 @@ const styles = StyleSheet.create({
     fontSize: 17,
     fontWeight: '700',
     color: colors.ink,
-    marginBottom: spacing.md,
+    marginBottom: spacing.sm,
+  },
+  eligibilityRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: spacing.sm,
+  },
+  eligibilityLabel: {
+    fontSize: 12,
+    color: colors.muted,
+    marginRight: 4,
+  },
+  eligibilityValue: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.forest,
   },
   progressSection: {
     marginBottom: spacing.sm,
@@ -168,6 +211,22 @@ const styles = StyleSheet.create({
   docsWarning: {
     fontSize: 12,
     color: '#F59E0B',
+  },
+  changesSection: {
+    backgroundColor: colors.paper,
+    borderRadius: 8,
+    padding: spacing.sm,
+    marginBottom: spacing.sm,
+  },
+  changesTitle: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: colors.muted,
+    marginBottom: 2,
+  },
+  changeText: {
+    fontSize: 11,
+    color: colors.forest,
   },
   continueButton: {
     flexDirection: 'row',

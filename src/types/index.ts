@@ -140,12 +140,17 @@ export type VaaniErrorCode =
   | 'MIC_UNAVAILABLE'
   | 'STT_FAILED'
   | 'NETWORK_ERROR'
+  | 'NETWORK_OFFLINE'
   | 'BACKEND_UNAVAILABLE'
   | 'AI_ERROR'
   | 'TTS_FAILED'
   | 'CONTEXT_ERROR'
   | 'KNOWLEDGE_ERROR'
   | 'PERSISTENCE_ERROR'
+  | 'UNAUTHORIZED'
+  | 'NOT_FOUND'
+  | 'VALIDATION_ERROR'
+  | 'RATE_LIMITED'
   | 'UNKNOWN';
 
 export interface VaaniError {
@@ -270,6 +275,7 @@ export interface SourceCard {
   lastUpdated?: string;
   trustLevel: TrustLevel;
   isDemo: boolean;
+  freshness?: string;
 }
 
 // ─── Phase 2: Enhanced AI types ──────────────────────────────────────────────
@@ -317,7 +323,20 @@ export interface ConversationMessage {
   eligibilityResults?: EligibilityResult[];
   /** Phase 3: Ranked schemes for this conversation */
   recommendedSchemes?: RankedScheme[];
+  /** Phase 14: Eligibility result for display */
+  eligibilityResult?: EligibilityResult;
+  /** Phase 14: Recommended actions */
+  recommendedAction?: Array<{ type: string; label: string; route?: string }>;
 }
+
+/** Phase 14: Intent types */
+export type IntentType = 
+  | 'eligibility_check'
+  | 'document_upload'
+  | 'scheme_info'
+  | 'application_prepare'
+  | 'status_check'
+  | 'general_query';
 
 export interface ConversationSession {
   id: string;

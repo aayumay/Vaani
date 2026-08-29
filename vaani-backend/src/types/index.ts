@@ -1,6 +1,22 @@
 // ─── Phase 3: Extended Knowledge & Scheme Types ─────────────────────────────────
 
-export type LanguageCode = 'en' | 'hi' | 'gu' | 'mixed';
+// Phase 10: Extended to 15 languages
+export type LanguageCode = 
+  | 'en'    // English
+  | 'hi'    // Hindi
+  | 'gu'    // Gujarati
+  | 'mr'    // Marathi
+  | 'bn'    // Bengali
+  | 'pa'    // Punjabi
+  | 'ta'    // Tamil
+  | 'te'    // Telugu
+  | 'kn'    // Kannada
+  | 'ml'    // Malayalam
+  | 'or'    // Odia
+  | 'as'    // Assamese
+  | 'ur'    // Urdu
+  | 'bho'   // Bhojpuri
+  | 'mixed'; // Code-switched/multilingual
 export type VaaniIntent =
   | 'general_question'
   | 'scholarship_discovery'

@@ -1,5 +1,5 @@
 /**
- * useVoice — Phase 2 upgrade with Phase 8 enhancements.
+ * useVoice — Phase 2 upgrade with Phase 8 + Phase 14 enhancements.
  *
  * Phase 2 additions:
  *   - Classifies intent before sending to backend
@@ -13,12 +13,18 @@
  *   - Offline mode support with graceful degradation
  *   - Error recovery patterns
  *   - Request caching integration
+ *
+ * Phase 14 additions:
+ *   - ConversationService for real/mock API routing
+ *   - Backend availability detection
+ *   - Automatic fallback to mock when backend unavailable
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { MOCK_AI } from '../../../config/env';
-import { postConversation } from '../../../services/api/conversationApi';
+import { postConversation as realPostConversation } from '../../../services/api/conversationApi';
 import { postMockConversation } from '../../../services/api/mockConversationApi';
+import { conversationService } from '../../../services/api/conversationService';
 import { ContextBuilder } from '../../../services/context/ContextBuilder';
 import { classifyIntent } from '../../../services/context/intentClassifier';
 import { languageService } from '../../../services/language/LanguageService';
@@ -292,10 +298,16 @@ export function useVoice(): UseVoiceResult {
     };
 
     try {
-      const callApi = MOCK_AI || !capabilities.canUseAI ? postMockConversation : postConversation;
+      // Use ConversationService for automatic backend/mock routing (Phase 14)
       const startTime = Date.now();
-      const response = await callApi(req);
+      const conversationResult = await conversationService.sendMessage(req);
+      const response = conversationResult.response;
       const duration = Date.now() - startTime;
+
+      // Log source for debugging (not sensitive data)
+      if (__DEV__) {
+        console.log(`[useVoice] Response from: ${conversationResult.source}, Backend: ${conversationResult.backendAvailable}`);
+      }
 
       // Record successful request
       offlineManager.recordRequest(true, duration);

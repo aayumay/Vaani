@@ -1,5 +1,7 @@
 /**
  * ApplicationStore — manages application drafts
+ * 
+ * Phase 11: Enhanced with document integration and eligibility tracking
  */
 
 import type {
@@ -7,6 +9,9 @@ import type {
   ApplicationField,
   ApplicationStatus,
   ApplicationDocumentRequirement,
+  FieldSource,
+  ApplicationEligibilitySummary,
+  EligibilityChange,
 } from './applicationTypes';
 
 type ApplicationListener = (applications: ApplicationDraft[]) => void;
@@ -91,9 +96,79 @@ class ApplicationStore {
     if (!field || !field.editable) return false;
 
     field.value = value;
+    field.lastUpdated = new Date().toISOString();
     app.updatedAt = new Date().toISOString();
     this._recalculateStatus(app);
     this._notify();
+    return true;
+  }
+
+  /**
+   * Phase 11: Update field with source attribution
+   */
+  updateFieldWithSource(
+    applicationId: string,
+    fieldId: string,
+    value: string,
+    source: FieldSource,
+    sourceDescription: string,
+    documentId?: string
+  ): boolean {
+    const app = this._applications.find(a => a.id === applicationId);
+    if (!app) return false;
+
+    const field = app.fields.find(f => f.fieldId === fieldId);
+    if (!field || !field.editable) return false;
+
+    const previousValue = field.value;
+    field.value = value;
+    field.source = source;
+    field.sourceDescription = sourceDescription;
+    field.documentId = documentId;
+    field.lastUpdated = new Date().toISOString();
+    
+    app.updatedAt = new Date().toISOString();
+    this._recalculateStatus(app);
+    this._notify();
+    
+    return true;
+  }
+
+  /**
+   * Phase 11: Update eligibility summary
+   */
+  updateEligibility(
+    applicationId: string,
+    eligibility: ApplicationEligibilitySummary,
+    changes?: EligibilityChange[]
+  ): boolean {
+    const app = this._applications.find(a => a.id === applicationId);
+    if (!app) return false;
+
+    app.eligibility = eligibility;
+    if (changes) {
+      app.eligibilityChanges = [...(app.eligibilityChanges || []), ...changes];
+    }
+    app.updatedAt = new Date().toISOString();
+    this._notify();
+    return true;
+  }
+
+  /**
+   * Phase 11: Add submission warning
+   */
+  addSubmissionWarning(applicationId: string, warning: string): boolean {
+    const app = this._applications.find(a => a.id === applicationId);
+    if (!app) return false;
+
+    if (!app.submissionWarnings) {
+      app.submissionWarnings = [];
+    }
+    if (!app.submissionWarnings.includes(warning)) {
+      app.submissionWarnings.push(warning);
+      app.updatedAt = new Date().toISOString();
+      this._notify();
+    }
     return true;
   }
 
@@ -151,7 +226,10 @@ class ApplicationStore {
    */
   getInProgress(): ApplicationDraft[] {
     return this._applications.filter(a =>
-      a.status === 'draft' || a.status === 'incomplete' || a.status === 'ready_for_review'
+      a.status === 'draft' || 
+      a.status === 'incomplete' || 
+      a.status === 'ready_for_review' ||
+      a.status === 'ready_to_submit'
     );
   }
 

@@ -1,14 +1,12 @@
 /**
- * Authentication Middleware - Phase 6
+ * Authentication Middleware - Phase 13
  * 
- * Production-ready authentication abstraction.
- * DO NOT implement insecure fake authentication.
- * 
+ * Production-ready authentication with JWT tokens and refresh token support.
  * Development mode uses isolated development auth adapter.
- * Production architecture ready for real identity provider.
  */
 
 import { Request, Response, NextFunction } from 'express';
+import { getAuthConfig } from '../config.database';
 
 // User identity interface
 export interface UserIdentity {
@@ -17,6 +15,7 @@ export interface UserIdentity {
   authenticatedAt: string;
   isDevelopment?: boolean;
   permissions?: string[];
+  roles?: string[];
 }
 
 // Auth context attached to request
@@ -36,6 +35,21 @@ export interface AuthResult {
   error?: string;
 }
 
+// Token payload
+export interface TokenPayload {
+  userId: string;
+  sessionId: string;
+  iat: number;
+  exp: number;
+  type: 'access' | 'refresh';
+}
+
+// Refresh token payload
+export interface RefreshTokenPayload extends TokenPayload {
+  type: 'refresh';
+  refreshTokenId: string;
+}
+
 /**
  * Authentication Provider Interface
  */
@@ -51,9 +65,24 @@ export interface IAuthProvider {
   validateToken(token: string): Promise<AuthResult>;
   
   /**
-   * Generate a token for development
+   * Generate access token
    */
-  generateToken?(userId: string, sessionId: string): Promise<string>;
+  generateAccessToken(userId: string, sessionId: string): Promise<string>;
+  
+  /**
+   * Generate refresh token
+   */
+  generateRefreshToken(userId: string, sessionId: string): Promise<string>;
+  
+  /**
+   * Refresh tokens using refresh token
+   */
+  refreshTokens(refreshToken: string): Promise<{ accessToken: string; refreshToken: string } | null>;
+  
+  /**
+   * Revoke session/tokens
+   */
+  revokeSession(sessionId: string): Promise<void>;
 }
 
 /**
@@ -65,14 +94,18 @@ export interface IAuthProvider {
 export class DevelopmentAuthProvider implements IAuthProvider {
   private devUserId = 'dev-user-001';
   private devSessionId: string;
+  private sessions: Map<string, { userId: string; createdAt: string; revoked: boolean }> = new Map();
 
   constructor() {
-    // Generate a consistent session ID for development
     this.devSessionId = `dev-session-${Date.now()}`;
+    this.sessions.set(this.devSessionId, {
+      userId: this.devUserId,
+      createdAt: new Date().toISOString(),
+      revoked: false,
+    });
   }
 
   async authenticate(req: Request): Promise<AuthResult> {
-    // In development, accept requests with dev header or no auth
     const devMode = req.headers['x-dev-mode'] === 'true' || 
                     process.env.NODE_ENV === 'development' ||
                     process.env.NODE_ENV === undefined;
@@ -85,8 +118,15 @@ export class DevelopmentAuthProvider implements IAuthProvider {
           sessionId: this.devSessionId,
           authenticatedAt: new Date().toISOString(),
           isDevelopment: true,
+          permissions: ['read', 'write', 'admin'],
         },
       };
+    }
+
+    // Check for Bearer token
+    const authHeader = req.headers.authorization as string | undefined;
+    if (authHeader && typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
+      return this.validateToken(authHeader.substring(7));
     }
 
     // Check for API key in production
@@ -104,15 +144,21 @@ export class DevelopmentAuthProvider implements IAuthProvider {
   async validateToken(token: string): Promise<AuthResult> {
     // Development token validation
     if (token.startsWith('dev-')) {
-      return {
-        success: true,
-        user: {
-          userId: this.devUserId,
-          sessionId: token,
-          authenticatedAt: new Date().toISOString(),
-          isDevelopment: true,
-        },
-      };
+      const sessionId = token.replace('dev-', '');
+      const session = this.sessions.get(sessionId);
+      
+      if (session && !session.revoked) {
+        return {
+          success: true,
+          user: {
+            userId: session.userId,
+            sessionId,
+            authenticatedAt: session.createdAt,
+            isDevelopment: true,
+            permissions: ['read', 'write', 'admin'],
+          },
+        };
+      }
     }
 
     return {
@@ -121,13 +167,50 @@ export class DevelopmentAuthProvider implements IAuthProvider {
     };
   }
 
-  async generateToken(userId: string, sessionId: string): Promise<string> {
-    return `dev-${userId}-${sessionId}`;
+  async generateAccessToken(userId: string, sessionId: string): Promise<string> {
+    const token = `dev-${sessionId}-${Date.now()}`;
+    
+    if (!this.sessions.has(sessionId)) {
+      this.sessions.set(sessionId, {
+        userId,
+        createdAt: new Date().toISOString(),
+        revoked: false,
+      });
+    }
+    
+    return token;
+  }
+
+  async generateRefreshToken(userId: string, sessionId: string): Promise<string> {
+    const token = `refresh-${sessionId}-${Date.now()}`;
+    return token;
+  }
+
+  async refreshTokens(refreshToken: string): Promise<{ accessToken: string; refreshToken: string } | null> {
+    if (refreshToken.startsWith('refresh-')) {
+      const parts = refreshToken.split('-');
+      if (parts.length >= 2) {
+        const sessionId = parts[1];
+        const session = this.sessions.get(sessionId);
+        
+        if (session && !session.revoked) {
+          const accessToken = await this.generateAccessToken(session.userId, sessionId);
+          const newRefreshToken = await this.generateRefreshToken(session.userId, sessionId);
+          return { accessToken, refreshToken: newRefreshToken };
+        }
+      }
+    }
+    return null;
+  }
+
+  async revokeSession(sessionId: string): Promise<void> {
+    const session = this.sessions.get(sessionId);
+    if (session) {
+      session.revoked = true;
+    }
   }
 
   private async validateApiKey(apiKey: string): Promise<AuthResult> {
-    // In production, validate against stored API keys
-    // For development, accept any non-empty key
     if (apiKey && apiKey.length > 10) {
       return {
         success: true,
@@ -147,19 +230,50 @@ export class DevelopmentAuthProvider implements IAuthProvider {
 }
 
 /**
- * JWT Auth Provider (placeholder for production)
+ * JWT Auth Provider (Production)
  */
 export class JWTAuthProvider implements IAuthProvider {
   private secret: string;
+  private accessTokenExpiry: number; // seconds
+  private refreshTokenExpiry: number; // seconds
+  private revokedSessions: Set<string> = new Set();
 
   constructor(secret?: string) {
-    this.secret = secret || process.env.JWT_SECRET || 'development-secret';
+    const config = getAuthConfig();
+    this.secret = secret || config.jwtSecret;
+    this.accessTokenExpiry = config.sessionTtlMinutes * 60;
+    this.refreshTokenExpiry = config.refreshTokenTtlDays * 24 * 60 * 60;
+  }
+
+  private base64UrlEncode(str: string): string {
+    return Buffer.from(str)
+      .toString('base64')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=/g, '');
+  }
+
+  private base64UrlDecode(str: string): string {
+    str = str.replace(/-/g, '+').replace(/_/g, '/');
+    while (str.length % 4) str += '=';
+    return Buffer.from(str, 'base64').toString();
+  }
+
+  private createSignature(header: string, payload: string): string {
+    const crypto = require('crypto');
+    return crypto
+      .createHmac('sha256', this.secret)
+      .update(`${header}.${payload}`)
+      .digest('base64')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=/g, '');
   }
 
   async authenticate(req: Request): Promise<AuthResult> {
-    const authHeader = req.headers.authorization;
+    const authHeader = req.headers.authorization as string | undefined;
     
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    if (!authHeader || typeof authHeader !== 'string' || !authHeader.startsWith('Bearer ')) {
       return {
         success: false,
         error: 'Bearer token required',
@@ -172,23 +286,38 @@ export class JWTAuthProvider implements IAuthProvider {
 
   async validateToken(token: string): Promise<AuthResult> {
     try {
-      // In production, verify JWT signature
-      // For now, decode header to get user info (demo only)
       const parts = token.split('.');
       if (parts.length !== 3) {
         return { success: false, error: 'Invalid token format' };
       }
 
-      // Decode payload (base64)
-      const payload = JSON.parse(Buffer.from(parts[1], 'base64').toString());
+      const [headerB64, payloadB64, signatureB64] = parts;
       
+      // Verify signature
+      const expectedSignature = this.createSignature(headerB64, payloadB64);
+      if (signatureB64 !== expectedSignature) {
+        return { success: false, error: 'Invalid signature' };
+      }
+
+      // Decode payload
+      const payload: TokenPayload = JSON.parse(this.base64UrlDecode(payloadB64));
+      
+      // Check expiration
+      if (payload.exp < Math.floor(Date.now() / 1000)) {
+        return { success: false, error: 'Token expired' };
+      }
+
+      // Check if session is revoked
+      if (this.revokedSessions.has(payload.sessionId)) {
+        return { success: false, error: 'Session revoked' };
+      }
+
       return {
         success: true,
         user: {
           userId: payload.userId,
           sessionId: payload.sessionId,
-          authenticatedAt: payload.iat ? new Date(payload.iat * 1000).toISOString() : new Date().toISOString(),
-          permissions: payload.permissions,
+          authenticatedAt: new Date(payload.iat * 1000).toISOString(),
         },
       };
     } catch {
@@ -199,15 +328,90 @@ export class JWTAuthProvider implements IAuthProvider {
     }
   }
 
-  async generateToken(userId: string, sessionId: string): Promise<string> {
-    const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64');
-    const payload = Buffer.from(JSON.stringify({
+  async generateAccessToken(userId: string, sessionId: string): Promise<string> {
+    const header = {
+      alg: 'HS256',
+      typ: 'JWT',
+    };
+
+    const payload: TokenPayload = {
       userId,
       sessionId,
       iat: Math.floor(Date.now() / 1000),
-    })).toString('base64');
-    const signature = Buffer.from(`${header}.${payload}.${this.secret}`).toString('base64');
-    return `${header}.${payload}.${signature}`;
+      exp: Math.floor(Date.now() / 1000) + this.accessTokenExpiry,
+      type: 'access',
+    };
+
+    const headerB64 = this.base64UrlEncode(JSON.stringify(header));
+    const payloadB64 = this.base64UrlEncode(JSON.stringify(payload));
+    const signature = this.createSignature(headerB64, payloadB64);
+
+    return `${headerB64}.${payloadB64}.${signature}`;
+  }
+
+  async generateRefreshToken(userId: string, sessionId: string): Promise<string> {
+    const header = {
+      alg: 'HS256',
+      typ: 'JWT',
+    };
+
+    const payload: RefreshTokenPayload = {
+      userId,
+      sessionId,
+      iat: Math.floor(Date.now() / 1000),
+      exp: Math.floor(Date.now() / 1000) + this.refreshTokenExpiry,
+      type: 'refresh',
+      refreshTokenId: `rt_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+    };
+
+    const headerB64 = this.base64UrlEncode(JSON.stringify(header));
+    const payloadB64 = this.base64UrlEncode(JSON.stringify(payload));
+    const signature = this.createSignature(headerB64, payloadB64);
+
+    return `${headerB64}.${payloadB64}.${signature}`;
+  }
+
+  async refreshTokens(refreshToken: string): Promise<{ accessToken: string; refreshToken: string } | null> {
+    try {
+      const parts = refreshToken.split('.');
+      if (parts.length !== 3) {
+        return null;
+      }
+
+      // Verify signature before trusting any part of the token.
+      // Without this, an attacker could forge a refresh token with an
+      // arbitrary payload and mint new access tokens.
+      const [headerB64, payloadB64, signatureB64] = parts;
+      const expectedSignature = this.createSignature(headerB64, payloadB64);
+      if (signatureB64 !== expectedSignature) {
+        return null;
+      }
+
+      const payload: RefreshTokenPayload = JSON.parse(this.base64UrlDecode(payloadB64));
+      
+      if (payload.type !== 'refresh') {
+        return null;
+      }
+
+      if (payload.exp < Math.floor(Date.now() / 1000)) {
+        return null;
+      }
+
+      if (this.revokedSessions.has(payload.sessionId)) {
+        return null;
+      }
+
+      const accessToken = await this.generateAccessToken(payload.userId, payload.sessionId);
+      const newRefreshToken = await this.generateRefreshToken(payload.userId, payload.sessionId);
+
+      return { accessToken, refreshToken: newRefreshToken };
+    } catch {
+      return null;
+    }
+  }
+
+  async revokeSession(sessionId: string): Promise<void> {
+    this.revokedSessions.add(sessionId);
   }
 }
 
@@ -219,12 +423,11 @@ export function createAuthProvider(): IAuthProvider {
   const env = process.env.NODE_ENV || 'development';
   
   if (env === 'production') {
-    // Use JWT in production (requires proper secret)
-    const secret = process.env.JWT_SECRET;
-    if (secret) {
-      return new JWTAuthProvider(secret);
+    const config = getAuthConfig();
+    if (config.jwtSecret && !config.jwtSecret.includes('development')) {
+      return new JWTAuthProvider(config.jwtSecret);
     }
-    console.warn('[Auth] JWT_SECRET not set, falling back to development auth');
+    console.warn('[Auth] JWT_SECRET not set or insecure, falling back to development auth');
   }
   
   // Default to development auth
@@ -232,7 +435,7 @@ export function createAuthProvider(): IAuthProvider {
 }
 
 /**
- * Authentication middleware
+ * Authentication middleware (strict)
  */
 export function authMiddleware(provider: IAuthProvider) {
   return async (req: Request, res: Response, next: NextFunction) => {
@@ -274,7 +477,6 @@ export function optionalAuthMiddleware(provider: IAuthProvider) {
 
 /**
  * Development-only middleware
- * Marks endpoint as development-only
  */
 export function developmentOnly(req: Request, res: Response, next: NextFunction) {
   if (process.env.NODE_ENV === 'production') {
@@ -312,4 +514,39 @@ export function requirePermission(permission: string) {
 
     next();
   };
+}
+
+/**
+ * Role check middleware factory
+ */
+export function requireRole(role: string) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    if (!req.user) {
+      return res.status(401).json({
+        error: 'Unauthorized',
+        message: 'Authentication required',
+      });
+    }
+
+    if (req.user.isDevelopment) {
+      // Skip role check in development
+      return next();
+    }
+
+    if (!req.user.roles?.includes(role)) {
+      return res.status(403).json({
+        error: 'Forbidden',
+        message: `Role "${role}" required`,
+      });
+    }
+
+    next();
+  };
+}
+
+/**
+ * Admin-only middleware
+ */
+export function adminOnly(req: Request, res: Response, next: NextFunction) {
+  return requireRole('admin')(req, res, next);
 }

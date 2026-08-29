@@ -35,9 +35,10 @@ import { languageService } from '../../../services/language/LanguageService';
 
 interface Props {
   onConversationUpdated?: () => void;
+  disabled?: boolean;
 }
 
-export function VoicePanel({ onConversationUpdated }: Props) {
+export function VoicePanel({ onConversationUpdated, disabled = false }: Props) {
   const {
     voiceState,
     transcript,

@@ -23,9 +23,45 @@ export function createSchemeRoutes(
         limit: parseInt(req.query.limit as string) || 50,
       });
 
-      res.json({ schemes });
+      res.json({ schemes, count: schemes.length, total: schemes.length });
     } catch (error) {
       console.error('List schemes error:', error);
+      res.status(500).json({ message: 'Internal server error' });
+    }
+  });
+
+  /**
+   * GET /api/v1/schemes/recommended
+   * Get personalized scheme recommendations based on user context
+   */
+  router.get('/recommended', async (req: Request, res: Response) => {
+    try {
+      // Get user context from auth middleware (if authenticated)
+      const userId = (req as any).userId || 'anonymous';
+      const limit = parseInt(req.query.limit as string) || 10;
+
+      // For now, return all schemes as recommendations
+      // In production, this would use schemeMatcher with user context
+      const schemes = await schemeStore.listSchemes({
+        limit,
+      });
+
+      res.json({
+        schemes: schemes.map(s => ({
+          id: s.id,
+          name: s.name,
+          status: 'incomplete', // Placeholder
+          matchedCount: 0,
+          totalCriteria: 0,
+          missingSummary: 'Profile incomplete',
+          primaryAction: { type: 'provide_information', label: 'Provide Information', priority: 'high' },
+        })),
+        count: schemes.length,
+        dataSource: 'backend',
+        isDemo: schemes.some(s => (s as any).isDemo),
+      });
+    } catch (error) {
+      console.error('Get recommended schemes error:', error);
       res.status(500).json({ message: 'Internal server error' });
     }
   });

@@ -111,7 +111,9 @@ export class SourceFetcher {
           'Accept': allowedTypes.join(', '),
         },
         signal: controller.signal,
-        redirect: 'follow', // limited redirects handled below
+        // Do not auto-follow redirects: a trusted URL could otherwise bounce
+        // to a private/internal address without re-validation (SSRF).
+        redirect: 'error',
       });
 
       clearTimeout(timeoutId);

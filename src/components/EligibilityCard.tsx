@@ -94,6 +94,14 @@ export function EligibilityCard({ scheme, onPress }: EligibilityCardProps) {
               <Text style={styles.indicatorFailed}>✗ {failedCount} not met</Text>
             </View>
           )}
+          {/* Trust Indicator */}
+          <View style={[styles.indicator, styles.trustIndicator]}>
+            <Text style={styles.trustText}>{getTrustIcon(scheme.eligibilityResult.sourceTrust)} {getTrustLabel(scheme.eligibilityResult.sourceTrust)}</Text>
+          </View>
+          {/* Freshness Indicator */}
+          <View style={[styles.indicator, styles.freshnessIndicator]}>
+            <Text style={styles.freshnessText}>{getFreshnessIcon(scheme.eligibilityResult.freshnessStatus)} {getFreshnessLabel(scheme.eligibilityResult.freshnessStatus)}</Text>
+          </View>
         </View>
       )}
 
@@ -126,6 +134,62 @@ function formatCategory(trustLevel: string): string {
       return 'Verified';
     case 'community':
       return 'Community';
+    default:
+      return 'Demo';
+  }
+}
+
+function getTrustIcon(trustLevel: string): string {
+  switch (trustLevel) {
+    case 'official':
+      return '🏛️';
+    case 'verified':
+      return '✓';
+    case 'community':
+      return '👥';
+    default:
+      return '📋';
+  }
+}
+
+function getTrustLabel(trustLevel: string): string {
+  switch (trustLevel) {
+    case 'official':
+      return 'Official';
+    case 'verified':
+      return 'Verified';
+    case 'community':
+      return 'Community';
+    default:
+      return 'Demo';
+  }
+}
+
+function getFreshnessIcon(freshnessStatus: string): string {
+  switch (freshnessStatus) {
+    case 'verified':
+      return '✓';
+    case 'pending':
+      return '◐';
+    case 'stale':
+      return '⚠️';
+    case 'invalid':
+      return '⚠️';
+    default:
+      return '📅';
+  }
+}
+
+function getFreshnessLabel(freshnessStatus: string): string {
+  switch (freshnessStatus) {
+    case 'verified':
+      return 'Verified';
+    case 'pending':
+      return 'Pending';
+    case 'stale':
+      return 'May be old';
+    case 'invalid':
+      return 'Expired';
     default:
       return 'Demo';
   }
@@ -198,8 +262,9 @@ const styles = StyleSheet.create({
   },
   indicators: {
     flexDirection: 'row',
-    gap: spacing.sm,
+    gap: spacing.xs,
     marginTop: spacing.sm,
+    flexWrap: 'wrap',
   },
   indicator: {
     paddingHorizontal: spacing.sm,
@@ -216,6 +281,22 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: '#EF4444',
     fontWeight: '600',
+  },
+  trustIndicator: {
+    backgroundColor: '#E8F5EC',
+  },
+  trustText: {
+    fontSize: 11,
+    color: colors.forest,
+    fontWeight: '500',
+  },
+  freshnessIndicator: {
+    backgroundColor: '#FEF9E7',
+  },
+  freshnessText: {
+    fontSize: 11,
+    color: colors.gold,
+    fontWeight: '500',
   },
   missingSummary: {
     fontSize: 12,
