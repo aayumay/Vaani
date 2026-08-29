@@ -4,13 +4,16 @@ import config from '../config';
 import { KnowledgeService } from '../services/knowledge/KnowledgeService';
 import { SchemeMatcher } from '../services/eligibility/SchemeMatcher';
 import { AIProvider, AIResponse } from '../services/ai/AIProvider';
-import { 
-  ConversationRequest, 
+import { checkPromptInjection } from '../services/ai/PromptInjectionGuard';
+import { validateAIResponse, buildValidationContext } from '../services/ai/AIResponseValidator';
+import { logInfo, logWarn, logError, observability } from '../services/observability/ObservabilityService';
+import {
+  ConversationRequest,
   ConversationResponse,
   VaaniIntent,
   LanguageCode,
   UserContext,
-  RecommendedAction
+  RecommendedAction,
 } from '../types';
 
 interface ConversationSession {
@@ -19,10 +22,9 @@ interface ConversationSession {
   createdAt: number;
   lastActivity: number;
   /**
-   * Per-session memory for facts the user has shared. Survives across turns
-   * of the same conversation. Used so that "mera naam Aayush hai" followed
-   * by "mera naam kya hai?" produces a contextual answer.
-   * In production this would live in a database with explicit consent.
+   * Bounded per-session memory for facts the user has shared. Survives
+   * across turns of the same conversation. Phase 22: explicit schema,
+   * bounded fields, never persisted beyond session TTL.
    */
   memory?: {
     name?: string;
@@ -31,7 +33,17 @@ interface ConversationSession {
     classGrade?: number;
     occupation?: string;
     preferredLanguage?: string;
+    /** Last detected topic (schemes / documents / eligibility / etc.) */
+    lastTopic?: string;
   };
+  /**
+   * Last-known eligibility results and recommended schemes for this
+   * session. Used to give follow-up turns (e.g. "ab kya karna hai?")
+   * the same context the AI provider needs without re-running the
+   * matcher when the user hasn't supplied new information.
+   */
+  lastEligibilityResults?: any[];
+  lastRecommendedSchemes?: any[];
 }
 
 export function createConversationRoutes(
@@ -40,11 +52,11 @@ export function createConversationRoutes(
   aiProvider: AIProvider
 ): Router {
   const router = Router();
-  
+
   // In-memory session store (use Redis in production)
   const sessions: Map<string, ConversationSession> = new Map();
   const SESSION_TTL = config.sessionTtlMinutes * 60 * 1000;
-  
+
   // Cleanup old sessions periodically
   setInterval(() => {
     const now = Date.now();
@@ -53,27 +65,52 @@ export function createConversationRoutes(
         sessions.delete(id);
       }
     }
-  }, 60000); // Check every minute
+  }, 60000);
 
   /**
    * POST /api/v1/conversation
-   * Main conversation endpoint
+   * Main conversation endpoint (Phase 22: grounded AI + validation)
    */
   router.post('/', async (req: Request, res: Response) => {
+    const startedAt = Date.now();
+    const correlationId = observability.generateCorrelationId();
     try {
       const request: ConversationRequest = req.body;
 
-      // Validate request
+      // Validate request shape
       if (!request.message || !request.language) {
         return res.status(400).json({
           error: 'Missing required fields: message, language',
         });
       }
 
+      // Phase 22: input length cap
+      if (request.message.length > 2000) {
+        return res.status(400).json({
+          error: 'Message too long (max 2000 chars)',
+        });
+      }
+
+      // Phase 22: prompt-injection guard
+      const injection = checkPromptInjection(request.message);
+      if (injection.flagged) {
+        logWarn('Conversation', 'Prompt-injection attempt detected', {
+          correlationId,
+          types: injection.reasons,
+          // Do NOT log the message body. Only the flag types.
+        });
+      }
+      if (!injection.safe) {
+        return res.status(400).json({
+          error: 'Message rejected by safety filter',
+          reasons: injection.reasons,
+        });
+      }
+
       // Get or create session
       const conversationId = request.conversationId || uuidv4();
       let session = sessions.get(conversationId);
-      
+
       if (!session) {
         session = {
           id: conversationId,
@@ -84,35 +121,35 @@ export function createConversationRoutes(
         sessions.set(conversationId, session);
       }
 
-      // Update session
+      // Use sanitized message from here on.
+      const cleanMessage = injection.sanitized;
       session.turns.push({
         role: 'user',
-        text: request.message,
+        text: cleanMessage,
         timestamp: Date.now(),
       });
       session.lastActivity = Date.now();
 
-      // Determine intent from message
-      const intent = classifyIntent(request.message, request.language);
-      
-      // Build user context from request
-      const userContext = buildUserContext(request.context);
+      // Deterministic intent classification (Phase 22: keep this here so
+      // Gemini does not get to invent intents).
+      const intent = classifyIntent(cleanMessage, request.language);
 
-      // Phase 21: Capture small pieces of personal context (name, location,
-      // occupation, education) from the user's free-text input. These are
-      // stored in session memory and used to (a) personalize the next
-      // response and (b) pre-fill userContext so the eligibility engine
-      // can re-evaluate with the new information.
+      // Capture personal facts (name / location / education / occupation)
+      // from the free-text message into bounded session memory.
       if (!session.memory) session.memory = {};
-      const captured = extractPersonalFacts(request.message);
+      const captured = extractPersonalFacts(cleanMessage);
       if (captured.name) session.memory.name = captured.name;
       if (captured.location) session.memory.location = captured.location;
       if (captured.educationLevel) session.memory.educationLevel = captured.educationLevel;
       if (captured.occupation) session.memory.occupation = captured.occupation;
       if (captured.preferredLanguage) session.memory.preferredLanguage = captured.preferredLanguage;
 
-      // Inject session memory into the user context so the eligibility
-      // engine sees it on the very next turn.
+      // Track the last topic so multi-turn context survives ("documents"
+      // after a previous turn about a specific scheme is the same topic).
+      session.memory.lastTopic = topicForIntent(intent);
+
+      // Build user context from request
+      const userContext = buildUserContext(request.context);
       if (userContext) {
         if (session.memory.location && !userContext.location?.state) {
           userContext.location = { ...userContext.location, state: session.memory.location };
@@ -124,7 +161,6 @@ export function createConversationRoutes(
           userContext.occupation = session.memory.occupation as any;
         }
       } else if (session.memory.location || session.memory.educationLevel || session.memory.occupation) {
-        // Build a minimal context if none was provided.
         const ctx = {
           userId: 'demo-user',
           name: session.memory.name,
@@ -136,30 +172,29 @@ export function createConversationRoutes(
           occupation: session.memory.occupation as any,
           documents: [],
         } as UserContext;
-        // Replace userContext for downstream use.
         Object.assign(userContext || {}, ctx);
       }
-      
+
       // Get knowledge context
       const knowledgeResult = await knowledgeService.getContextForIntent(
-        request.message,
+        cleanMessage,
         intent,
         request.language
       );
-      
+
       // Evaluate schemes if relevant intent
       let eligibilityResults = undefined;
       let recommendedSchemes = undefined;
-      
+
       if (knowledgeService.requiresKnowledge(intent) && userContext) {
         const rankedSchemes = await schemeMatcher.findMatchingSchemes(userContext, {
           intent,
           limit: 3,
         });
-        
+
         if (rankedSchemes.length > 0) {
-          eligibilityResults = rankedSchemes.map(rs => rs.eligibilityResult);
-          recommendedSchemes = rankedSchemes.map(rs => ({
+          eligibilityResults = rankedSchemes.map((rs) => rs.eligibilityResult);
+          recommendedSchemes = rankedSchemes.map((rs) => ({
             id: rs.scheme.id,
             name: rs.scheme.name,
             status: rs.eligibilityResult.status,
@@ -171,8 +206,28 @@ export function createConversationRoutes(
         }
       }
 
-      // Build the augmented user context that we will pass to the AI
-      // provider so it can read captured facts (name, location, etc).
+      // Phase 23: for follow-up turns ("ab kya karna hai?", "aur batao")
+      // where the matcher doesn't re-run (no new user context), reuse
+      // the last-known recommendedSchemes / eligibilityResults so the
+      // AI provider can produce a context-aware next step.
+      if (!recommendedSchemes || recommendedSchemes.length === 0) {
+        if (session.lastRecommendedSchemes && session.lastRecommendedSchemes.length > 0) {
+          recommendedSchemes = session.lastRecommendedSchemes;
+        }
+        if (session.lastEligibilityResults && session.lastEligibilityResults.length > 0) {
+          eligibilityResults = session.lastEligibilityResults;
+        }
+      }
+
+      // Persist for the next turn
+      if (recommendedSchemes && recommendedSchemes.length > 0) {
+        session.lastRecommendedSchemes = recommendedSchemes;
+      }
+      if (eligibilityResults && eligibilityResults.length > 0) {
+        session.lastEligibilityResults = eligibilityResults;
+      }
+
+      // Augmented context for the AI provider
       const augmentedContext = {
         ...(request.context || {}),
         ...(session.memory?.location ? { location: { state: session.memory.location } } : {}),
@@ -182,10 +237,9 @@ export function createConversationRoutes(
         ...(session.memory?.preferredLanguage ? { preferredLanguage: session.memory.preferredLanguage } : {}),
       };
 
-      // Generate response using AI provider. Returns the full AIResponse
-      // so we can forward nextBestAction and other structured fields.
+      // Generate response using AI provider
       const aiResponse = await generateResponse(
-        request.message,
+        cleanMessage,
         request.language,
         intent,
         aiProvider,
@@ -194,7 +248,40 @@ export function createConversationRoutes(
         recommendedSchemes,
         augmentedContext
       );
-      const responseText = aiResponse.message;
+
+      // Phase 22: response validation
+      const knownSchemeNames = (recommendedSchemes || []).map((s: any) => s.name);
+      const knownDocTypes = (recommendedSchemes
+        ? ([] as string[]).concat(
+            ...((eligibilityResults || []).map((er: any) =>
+              (er.missingDocuments || []).map((md: any) => md.document?.type).filter(Boolean)
+            ))
+          )
+        : []);
+      const eligibilityByScheme: Record<string, string> = {};
+      for (const s of recommendedSchemes || []) {
+        eligibilityByScheme[s.name] = s.status;
+      }
+      const validation = validateAIResponse(
+        aiResponse.message,
+        buildValidationContext({
+          language: aiResponse.responseLanguage || request.language,
+          knownSchemes: knownSchemeNames,
+          knownSources: (knowledgeResult.sources || []).map((s: any) => s.url || s.publisher || '').filter(Boolean),
+          knownDocumentTypes: knownDocTypes,
+          eligibilityByScheme,
+        })
+      );
+      if (!validation.ok || validation.wasRewritten) {
+        logWarn('Conversation', 'AI response validation issues', {
+          correlationId,
+          ok: validation.ok,
+          wasRewritten: validation.wasRewritten,
+          flagTypes: validation.flags.map((f) => f.type),
+          safe: validation.safe,
+        });
+      }
+      const responseText = validation.message;
 
       // Update session with vaani response
       session.turns.push({
@@ -218,31 +305,54 @@ export function createConversationRoutes(
         isGrounded: knowledgeResult.isGrounded,
         eligibilityResults,
         recommendedSchemes,
-        actions: recommendedSchemes?.map(s => s.primaryAction),
+        actions: recommendedSchemes?.map((s: any) => s.primaryAction),
       };
-      // Attach nextBestAction only when the AI provider produced one.
       (response as any).nextBestAction = aiResponse.nextBestAction;
+      (response as any).validation = {
+        ok: validation.ok,
+        safe: validation.safe,
+        wasRewritten: validation.wasRewritten,
+        warnings: validation.warnings,
+        flagTypes: validation.flags.map((f) => f.type),
+      };
+
+      observability.recordRequest({
+        method: 'POST',
+        endpoint: '/api/v1/conversation',
+        statusCode: 200,
+        durationMs: Date.now() - startedAt,
+        correlationId,
+      });
+      logInfo('Conversation', 'Conversation handled', {
+        correlationId,
+        intent,
+        provider: process.env.GEMINI_API_KEY ? 'gemini-or-fallback' : 'mock',
+        durationMs: Date.now() - startedAt,
+      });
 
       res.json(response);
     } catch (error) {
-      console.error('Conversation error:', error);
-      res.status(500).json({
-        error: 'Internal server error',
+      logError('Conversation', 'Conversation error', error instanceof Error ? error : undefined, { correlationId });
+      observability.recordRequest({
+        method: 'POST',
+        endpoint: '/api/v1/conversation',
+        statusCode: 500,
+        durationMs: Date.now() - startedAt,
+        correlationId,
+        error: error instanceof Error ? error.message : 'unknown',
       });
+      res.status(500).json({ error: 'Internal server error' });
     }
   });
 
   /**
    * GET /api/v1/conversation/:id/history
-   * Get conversation history
    */
   router.get('/:id/history', (req: Request, res: Response) => {
     const session = sessions.get(req.params.id);
-    
     if (!session) {
       return res.status(404).json({ message: 'Conversation not found' });
     }
-
     res.json({
       conversationId: session.id,
       turns: session.turns,
@@ -253,85 +363,77 @@ export function createConversationRoutes(
   return router;
 }
 
-/**
- * Classify user intent from message
- */
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+
+function topicForIntent(intent: VaaniIntent): string {
+  switch (intent) {
+    case 'scholarship_discovery':
+    case 'education':
+    case 'government_service':
+    case 'agriculture':
+    case 'healthcare':
+      return intent;
+    case 'document_help':
+      return 'documents';
+    case 'application_help':
+      return 'application';
+    default:
+      return 'general';
+  }
+}
+
 function classifyIntent(message: string, language: LanguageCode): VaaniIntent {
   const lower = message.toLowerCase();
-  
-  // Scholarship-related
-  if (lower.includes('scholarship') || lower.includes('shishyak') || 
+  if (lower.includes('scholarship') || lower.includes('shishyak') ||
       lower.includes('vidyalaya') || lower.includes('padhai') ||
-      lower.includes('padhna') || lower.includes('padhne')) {
+      lower.includes('padhna') || lower.includes('padhne') ||
+      message.includes('સ્કોલરશિપ') || message.includes('શિષ્યવૃત્તિ') ||
+      message.includes('स्कॉलरशिप') || message.includes('छात्रवृत्ति')) {
     return 'scholarship_discovery';
   }
-  
-  // Education
-  if (lower.includes('school') || lower.includes('college') || 
+  if (lower.includes('school') || lower.includes('college') ||
       lower.includes('university') || lower.includes('class') ||
       lower.includes('exam') || lower.includes('result')) {
     return 'education';
   }
-  
-  // Government services
   if (lower.includes('scheme') || lower.includes('yojana') ||
       lower.includes('sarkari') || lower.includes('government')) {
     return 'government_service';
   }
-  
-  // Document help
   if (lower.includes('document') || lower.includes('certificate') ||
-      lower.includes('pramanpatra') || lower.includes('document') ||
-      lower.includes('nakal')) {
+      lower.includes('pramanpatra') || lower.includes('nakal')) {
     return 'document_help';
   }
-  
-  // Application help
-  if (lower.includes('apply') || lower.includes('apply') ||
-      lower.includes('apply') || lower.includes('janna')) {
+  if (lower.includes('apply') || lower.includes('janna')) {
     return 'application_help';
   }
-  
-  // Agriculture
   if (lower.includes('kheti') || lower.includes('kisan') ||
       lower.includes('fasal') || lower.includes('farm')) {
     return 'agriculture';
   }
-  
-  // Healthcare
   if (lower.includes('dawai') || lower.includes('hospital') ||
       lower.includes('health') || lower.includes('treatment')) {
     return 'healthcare';
   }
-  
-  // Greetings
-  if (lower.includes('hello') || lower.includes('hi') || 
+  if (lower.includes('hello') || lower.includes('hi') ||
       lower.includes('namaste') || lower.includes('kem cho') ||
       lower.includes('kemon accho') || lower.includes('good')) {
     return 'greeting';
   }
-  
   return 'general_question';
 }
 
-/**
- * Build user context from request context
- */
 function buildUserContext(context?: ConversationRequest['context']): UserContext | undefined {
   if (!context) return undefined;
-  
   return {
     userId: 'demo-user',
     name: context.location ? 'User' : undefined,
-    education: context.educationLevel ? {
-      level: context.educationLevel,
-      classGrade: context.educationClass,
-    } : undefined,
-    location: context.location ? {
-      state: context.location,
-    } : undefined,
+    education: context.educationLevel
+      ? { level: context.educationLevel, classGrade: context.educationClass }
+      : undefined,
+    location: context.location ? { state: context.location } : undefined,
     family: [],
-    documents: (context.hasDocuments || []).map(type => ({
+    documents: (context.hasDocuments || []).map((type) => ({
       type,
       label: type,
       status: 'present' as const,
@@ -341,65 +443,33 @@ function buildUserContext(context?: ConversationRequest['context']): UserContext
   };
 }
 
-/**
- * Format missing information summary
- */
 function formatMissingSummary(result: any): string {
   const missingInfo = result.missingInformation || [];
   const missingDocs = (result.missingDocuments || [])
     .filter((d: any) => d.document.mandatory && !d.userHas)
     .map((d: any) => d.document.label);
-  
   const all = [...missingInfo.map((m: any) => m.description), ...missingDocs];
-  
   if (all.length === 0) return 'All requirements met';
   if (all.length <= 2) return all.join(', ');
   return `${all.slice(0, 2).join(', ')} and ${all.length - 2} more`;
 }
 
-/**
- * Get primary action based on eligibility result
- */
 function getPrimaryAction(result: any): RecommendedAction {
   const missingInfo = result.missingInformation || [];
   const missingDocs = (result.missingDocuments || [])
     .filter((d: any) => d.document.mandatory && !d.userHas);
-  
   if (result.status === 'eligible') {
-    return {
-      type: 'prepare_application',
-      label: 'Prepare Application',
-      priority: 'high',
-    };
+    return { type: 'prepare_application', label: 'Prepare Application', priority: 'high' };
   }
-  
   if (missingInfo.length > 0) {
-    return {
-      type: 'provide_information',
-      label: 'Provide Information',
-      priority: 'high',
-    };
+    return { type: 'provide_information', label: 'Provide Information', priority: 'high' };
   }
-  
   if (missingDocs.length > 0) {
-    return {
-      type: 'upload_document',
-      label: 'Upload Documents',
-      priority: 'high',
-    };
+    return { type: 'upload_document', label: 'Upload Documents', priority: 'high' };
   }
-  
-  return {
-    type: 'check_requirements',
-    label: 'Check Requirements',
-    priority: 'medium',
-  };
+  return { type: 'check_requirements', label: 'Check Requirements', priority: 'medium' };
 }
 
-/**
- * Generate response using AI Provider. Returns the full AIResponse so the
- * route can forward nextBestAction and other structured fields.
- */
 async function generateResponse(
   message: string,
   language: LanguageCode,
@@ -411,19 +481,17 @@ async function generateResponse(
   augmentedContext: any | undefined
 ): Promise<AIResponse> {
   try {
-    // Build eligibility context if available
     let eligibilityContext = '';
     if (eligibilityResults && eligibilityResults.length > 0) {
       eligibilityContext = formatEligibilityContext(eligibilityResults, recommendedSchemes);
     }
-
     return await aiProvider.generate({
       message,
       language,
       intent,
       knowledgeContext: knowledgeResult.context || undefined,
       eligibilityContext: eligibilityContext || undefined,
-      recommendedSchemes: recommendedSchemes?.map(rs => ({
+      recommendedSchemes: recommendedSchemes?.map((rs) => ({
         id: rs.id,
         name: rs.name,
         status: rs.status,
@@ -431,7 +499,7 @@ async function generateResponse(
         totalCriteria: rs.totalCriteria,
         missingSummary: rs.missingSummary,
       })),
-      eligibilityResults: eligibilityResults?.map(er => ({
+      eligibilityResults: eligibilityResults?.map((er) => ({
         schemeId: er.schemeId,
         schemeName: er.schemeName,
         status: er.status,
@@ -442,20 +510,14 @@ async function generateResponse(
       context: augmentedContext,
     });
   } catch (error) {
-    // Fallback to a simple string response if the AI provider throws.
-    // We synthesize a minimal AIResponse so the route can keep working.
-    console.error('AI generation failed, using fallback:', error);
+    logError('Conversation', 'AI generation failed, using deterministic fallback', error instanceof Error ? error : undefined);
     const fallbackText = generateFallbackResponse(message, language, intent, knowledgeResult, eligibilityResults, recommendedSchemes);
     return { message: fallbackText, intent, isGrounded: false, responseLanguage: language };
   }
 }
 
-/**
- * Format eligibility context for AI prompt
- */
 function formatEligibilityContext(eligibilityResults: any[], recommendedSchemes?: any[]): string {
   let context = '';
-  
   if (recommendedSchemes && recommendedSchemes.length > 0) {
     context += 'SCHEME RECOMMENDATIONS:\n';
     for (const scheme of recommendedSchemes) {
@@ -466,7 +528,6 @@ function formatEligibilityContext(eligibilityResults: any[], recommendedSchemes?
       }
     }
   }
-  
   if (eligibilityResults && eligibilityResults.length > 0) {
     context += '\nELIGIBILITY DETAILS:\n';
     for (const result of eligibilityResults) {
@@ -479,13 +540,9 @@ function formatEligibilityContext(eligibilityResults: any[], recommendedSchemes?
       }
     }
   }
-  
   return context;
 }
 
-/**
- * Fallback response when AI is unavailable
- */
 function generateFallbackResponse(
   message: string,
   language: LanguageCode,
@@ -494,7 +551,6 @@ function generateFallbackResponse(
   eligibilityResults?: any[],
   recommendedSchemes?: any[]
 ): string {
-  // Greeting response
   if (intent === 'greeting') {
     const greetings: Partial<Record<LanguageCode, string>> = {
       en: 'Hello! I am Vaani. How can I help you today?',
@@ -505,8 +561,6 @@ function generateFallbackResponse(
     };
     return greetings[language] || greetings.en || greetings.mixed || '';
   }
-  
-  // Scholarship discovery
   if (intent === 'scholarship_discovery') {
     if (recommendedSchemes && recommendedSchemes.length > 0) {
       const scheme = recommendedSchemes[0];
@@ -530,28 +584,16 @@ function generateFallbackResponse(
           mixed: `Found "${scheme.name}" but missing: ${scheme.missingSummary}.`,
         },
       };
-      
       const statusMsg = statusMessages[scheme.status]?.[language] || statusMessages[scheme.status]?.mixed;
       return statusMsg || `I found "${scheme.name}" for you.`;
     }
   }
-  
-  // Default response
   if (knowledgeResult.isGrounded) {
     return `I found some relevant information for your query about "${message.substring(0, 50)}...". Would you like me to explain more?`;
   }
-  
   return `I understand you're asking about "${message.substring(0, 30)}...". Let me help you find the right information. What specific details would you like to know?`;
 }
 
-/**
- * Extract small personal facts (name, location, education, occupation,
- * language) from a free-text user message. Returns only the fields that
- * were confidently detected.
- *
- * This is intentionally narrow: we do not try to understand everything,
- * only the few facts that make Vaani's response feel contextual.
- */
 function extractPersonalFacts(message: string): {
   name?: string;
   location?: string;
@@ -562,7 +604,6 @@ function extractPersonalFacts(message: string): {
   const out: ReturnType<typeof extractPersonalFacts> = {};
   const lower = message.toLowerCase();
 
-  // Name
   const namePatterns: RegExp[] = [
     /\b(?:my name is|i am|i'm)\s+([A-Z][\p{L}'-]{1,40}(?:\s+[A-Z][\p{L}'-]{1,40})?)/u,
     /\bmera\s+naam\s+([A-Z][\p{L}'-]{1,40}(?:\s+[A-Z][\p{L}'-]{1,40})?)/u,
@@ -575,7 +616,7 @@ function extractPersonalFacts(message: string): {
     /\bஎன்\s+பெயர்\s+([\p{L}\s'-]{2,40})/u,
     /\bనా\s+పేరు\s+([\p{L}\s'-]{2,40})/u,
     /\bನನ್ನ\s+ಹೆಸರು\s+([\p{L}\s'-]{2,40})/u,
-    /\bഎന്റെ\s+പേര്\s+([\p{L}\s'-]{2,40})/u,
+    /\bഎന്റെ\s+പேര്\s+([\p{L}\s'-]{2,40})/u,
     /\bମୋ\s+ନାମ\s+([\p{L}\s'-]{2,40})/u,
   ];
   for (const p of namePatterns) {
@@ -587,7 +628,6 @@ function extractPersonalFacts(message: string): {
     }
   }
 
-  // Location
   const locPatterns: RegExp[] = [
     /\bi (?:am from|live in|from)\s+([A-Z][a-zA-Z]+(?:\s+[A-Z][a-zA-Z]+)?)/u,
     /\bमैं\s+([\p{L}\s]{2,30})\s+से\s+हूं/u,
@@ -603,7 +643,6 @@ function extractPersonalFacts(message: string): {
     }
   }
 
-  // Education level
   if (/\b(class|grade)\s*(1[0-2])\b/i.test(message) || /\bhigh school\b/i.test(lower) || /\bhigher secondary\b/i.test(lower) || /\b12th\b/i.test(lower) || /\b12वीं/.test(message) || /\bइंटर/.test(message)) {
     out.educationLevel = 'higher_secondary';
   } else if (/\b(class|grade)\s*[1-9]\b/i.test(message) || /\bprimary\b/i.test(lower) || /\bprimary school\b/i.test(lower) || /\bप्राथमिक/.test(message)) {
@@ -616,7 +655,6 @@ function extractPersonalFacts(message: string): {
     out.educationLevel = 'graduate';
   }
 
-  // Occupation
   if (/\bstudent\b/i.test(lower) || /\bstudy\b/i.test(lower) || /\bपढ़ाई/.test(message) || /\bઅભ્યાસ/.test(message) || /\bविद्यार्थी/.test(message)) {
     out.occupation = 'student';
   } else if (/\bfarmer\b/i.test(lower) || /\bkisan\b/i.test(lower) || /\bखेती/.test(message) || /\bकिसान/.test(message) || /\bખેડૂત/.test(message)) {
@@ -629,11 +667,10 @@ function extractPersonalFacts(message: string): {
     out.occupation = 'self_employed';
   }
 
-  // Preferred language
   if (/\bspeak (?:in )?(hindi|gujarati|english|marathi|bengali|punjabi|tamil|telugu|kannada|malayalam|odia|assamese|urdu|bhojpuri)\b/i.test(lower)) {
     const m = lower.match(/\bspeak (?:in )?(hindi|gujarati|english|marathi|bengali|punjabi|tamil|telugu|kannada|malayalam|odia|assamese|urdu|bhojpuri)\b/i);
     if (m) {
-      const map: Record<string, 'en' | 'hi' | 'gu' | 'mr' | 'bn' | 'pa' | 'ta' | 'te' | 'kn' | 'ml' | 'or' | 'as' | 'ur' | 'bho' | 'mixed'> = {
+      const map: Record<string, any> = {
         hindi: 'hi', gujarati: 'gu', english: 'en', marathi: 'mr', bengali: 'bn', punjabi: 'pa',
         tamil: 'ta', telugu: 'te', kannada: 'kn', malayalam: 'ml', odia: 'or', assamese: 'as',
         urdu: 'ur', bhojpuri: 'bho',

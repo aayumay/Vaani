@@ -303,6 +303,14 @@ export interface AIResponse {
   actions?: string[];
   /** True if the response was grounded by retrieved knowledge */
   isGrounded?: boolean;
+  /** Phase 22: validation metadata (mirrors backend `response.validation`) */
+  validation?: {
+    ok: boolean;
+    safe: boolean;
+    wasRewritten: boolean;
+    warnings: string[];
+    flagTypes: string[];
+  };
 }
 
 // ─── Conversation models (Phase 1 — extended) ────────────────────────────────
@@ -327,6 +335,14 @@ export interface ConversationMessage {
   eligibilityResult?: EligibilityResult;
   /** Phase 14: Recommended actions */
   recommendedAction?: Array<{ type: string; label: string; route?: string }>;
+  /** Phase 22: Validation metadata for AI-grounded responses */
+  validation?: {
+    ok: boolean;
+    safe: boolean;
+    wasRewritten: boolean;
+    warnings: string[];
+    flagTypes: string[];
+  };
 }
 
 /** Phase 14: Intent types */

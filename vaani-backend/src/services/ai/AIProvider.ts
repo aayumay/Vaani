@@ -97,6 +97,16 @@ export interface AIRequest {
   eligibilityResults?: AIRequestEligibility[];
   /** Detected language of the user message (may differ from preferredLanguage). */
   detectedLanguage?: LanguageCode;
+  /**
+   * Phase 22: deterministic next best action to surface in the prompt
+   * so the model phrases it naturally without deciding the action.
+   */
+  nextBestAction?: {
+    type: string;
+    label: string;
+    route?: string;
+    priority?: 'high' | 'medium' | 'low';
+  };
 }
 
 export interface AIResponse {

@@ -1,22 +1,36 @@
 /**
- * Home Screen — Phase 14
- * 
- * Voice-first experience with clear LIVE/DEMO/CACHED indicators.
- * Shows the complete user journey: Voice → Understanding → Eligibility → Documents → Confirmation → Application
+ * Home Screen — Phase 23 final productization.
+ *
+ * Conversational-first layout: a clear hero greeting, a visible text-input
+ * alongside the voice button, a concise "what Vaani can do" panel, and
+ * the existing next-action / matched-scheme cards. The screen is now
+ * organized into a single vertical narrative instead of stacked modules.
+ *
+ * Visual hierarchy:
+ *   1. Hero greeting + DEMO/LIVE/CACHED indicator
+ *   2. Text input + Voice mic (primary CTA)
+ *   3. Conversation thread (compact preview of recent turns)
+ *   4. Next best action card
+ *   5. Matched scheme card
+ *   6. Suggested prompts
+ *
+ * All existing functionality is preserved. No architecture changes.
  */
 
 import { useRouter } from 'expo-router';
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import {
   Pressable,
   SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
   ActivityIndicator,
+  Keyboard,
 } from 'react-native';
-import { SectionHeader, StatusBadge, VaaniButton, styles as ui } from '../src/components/ui';
+import { SectionHeader, StatusBadge, styles as ui } from '../src/components/ui';
 import { NetworkBanner } from '../src/features/voice/components/NetworkBanner';
 import { VoicePanel } from '../src/features/voice/components/VoicePanel';
 import { useVoice } from '../src/features/voice/hooks/useVoice';
@@ -25,8 +39,9 @@ import { demoJourneyService, type JourneyContext } from '../src/services/demo/De
 import { languageService } from '../src/services/language/LanguageService';
 import { offlineManager } from '../src/services/network/OfflineManager';
 import { userContextService } from '../src/services/context/UserContextService';
-import { getMessages } from '../src/features/conversation/conversationStore';
-import type { ConversationMessage } from '../src/types';
+import { getMessages, addMessage, getSession } from '../src/features/conversation/conversationStore';
+import { conversationService } from '../src/services/api/conversationService';
+import type { AIRequest, ConversationMessage, LanguageCode } from '../src/types';
 import type { RankedScheme } from '../src/types/eligibility';
 
 // Mock data for demo state
@@ -66,65 +81,64 @@ const DEMO_SCHEMES: RankedScheme[] = [
   },
 ];
 
+// Capability list shown to first-time users.
+const CAPABILITIES = [
+  { icon: '◌', title: 'Discover schemes', body: 'Find central and state schemes you may qualify for.' },
+  { icon: '✓', title: 'Check eligibility', body: 'We compare your profile against the rules — no guessing.' },
+  { icon: '◡', title: 'Identify missing documents', body: 'Tell you exactly which certificate to upload next.' },
+  { icon: '☷', title: 'Explain in your language', body: 'Hindi · Gujarati · English · 11 more.' },
+];
+
 export default function Home() {
   const router = useRouter();
   const { networkStatus, voiceState } = useVoice();
-  
-  // Derive states from voiceState
+
   const isListening = voiceState === 'listening';
   const isProcessing = voiceState === 'processing' || voiceState === 'thinking';
-  
-  // Journey context from DemoJourneyService
-  const [journeyContext, setJourneyContext] = useState<JourneyContext>(() => demoJourneyService.getContext());
-  
-  // Live conversation messages
+
+  // Conversation state
   const [liveMessages, setLiveMessages] = useState<ConversationMessage[]>(() => getMessages());
-  
-  // Current state
+  const [draft, setDraft] = useState('');
+  const [sending, setSending] = useState(false);
+  const inputRef = useRef<TextInput>(null);
+
+  // Journey state
+  const [journeyContext, setJourneyContext] = useState<JourneyContext>(() => demoJourneyService.getContext());
+
+  // Recommended action
   const [recommendedAction, setRecommendedAction] = useState<{
     label: string;
     urgency: 'high' | 'medium' | 'low';
     route?: string;
   } | null>(null);
-  
-  // Demo/Live/Cached indicator
+
+  // Data state (live / demo / cached)
   const [dataState, setDataState] = useState<'live' | 'demo' | 'cached'>('demo');
 
-  // Subscribe to journey changes
   useEffect(() => {
     const unsubscribe = demoJourneyService.subscribe((ctx) => {
       setJourneyContext(ctx);
-      
-      // Update recommended action
       const action = demoJourneyService.getRecommendedAction();
       if (action) {
-        setRecommendedAction({
-          label: action.label,
-          urgency: action.urgency,
-          route: action.route,
-        });
+        setRecommendedAction({ label: action.label, urgency: action.urgency, route: action.route });
       } else {
         setRecommendedAction(null);
       }
     });
-
     return unsubscribe;
   }, []);
 
-  // Subscribe to conversation changes
   useEffect(() => {
     const unsubscribe = demoJourneyService.subscribe(() => {
       setLiveMessages(getMessages());
     });
-
     return unsubscribe;
   }, []);
 
-  // Update data state based on network and journey
   useEffect(() => {
     if (!offlineManager.isOnline()) {
       setDataState('cached');
-    } else if (journeyContext.currentState === 'idle' || 
+    } else if (journeyContext.currentState === 'idle' ||
                journeyContext.selectedScheme?.id?.startsWith('demo')) {
       setDataState('demo');
     } else {
@@ -132,87 +146,96 @@ export default function Home() {
     }
   }, [journeyContext, networkStatus]);
 
-  function refreshMessages() {
-    setLiveMessages(getMessages());
-  }
-
-  // Show either live messages or fallback to demo for first-run feel
-  const displayMessages =
-    liveMessages.length > 0 ? liveMessages.slice(-4) : [];
-
-  // Get greeting in user's language
+  // Greeting
   const greeting = languageService.getGreeting();
-  
-  // Get user context
   const userContext = userContextService.getUserContext();
-  const userName = userContext.name || 'User';
-  const userLanguage = userContext.preference?.preferredLanguage || 'hi';
+  const userName = userContext.name || '';
   const userLocation = userContext.location?.state || 'Gujarat';
 
-  // Handle action press
+  // Derived: most recent Vaani message is the "current answer" for the hero preview
+  const lastVaaniMessage = [...liveMessages].reverse().find((m) => m.author === 'vaani');
+  const previewMessages = liveMessages.slice(-3);
+
+  // ─── Send text message ─────────────────────────────────────────────────────
+  const sendDraft = useCallback(async () => {
+    const text = draft.trim();
+    if (!text || sending) return;
+    setDraft('');
+    Keyboard.dismiss();
+
+    // Add the user message optimistically so the UI reflects it immediately
+    addMessage({ text, author: 'user', kind: 'text' });
+    setLiveMessages(getMessages());
+    setSending(true);
+
+    try {
+      const lang = (userContext.preference?.preferredLanguage || 'hi') as LanguageCode;
+      const ctx = userContextService.getUserContext();
+      const req: AIRequest = {
+        message: text,
+        language: lang,
+        context: ctx.location?.state ? { location: ctx.location.state } : undefined,
+        userId: ctx.userId,
+        conversationId: getSession().id,
+        history: getMessages()
+          .slice(-10)
+          .map((m) => ({ role: m.author as 'user' | 'vaani', text: m.text })),
+      };
+      const result = await conversationService.sendMessage(req);
+      addMessage({
+        text: result.response.message,
+        author: 'vaani',
+        kind: 'text',
+        language: result.response.language,
+        intent: result.response.intent,
+      });
+      setLiveMessages(getMessages());
+    } catch (e) {
+      addMessage({
+        text: 'Sorry, I had trouble responding. Please try again.',
+        author: 'vaani',
+        kind: 'text',
+        language: 'en',
+      });
+      setLiveMessages(getMessages());
+    } finally {
+      setSending(false);
+    }
+  }, [draft, sending, userContext]);
+
+  // ─── Suggested prompt tap → fill the input ─────────────────────────────────
+  const handlePrompt = useCallback((prompt: string) => {
+    setDraft(prompt);
+    setTimeout(() => inputRef.current?.focus(), 50);
+  }, []);
+
+  // ─── Action navigation ────────────────────────────────────────────────────
   const handleActionPress = useCallback(() => {
     if (recommendedAction?.route) {
-      router.push(recommendedAction.route);
+      router.push(recommendedAction.route as any);
     }
   }, [recommendedAction, router]);
 
-  // Handle conversation press
   const handleConversationPress = useCallback(() => {
     router.push('/chat');
   }, [router]);
 
-  // Handle scheme press
   const handleSchemePress = useCallback((scheme: RankedScheme) => {
     demoJourneyService.onEligibilityShown(DEMO_SCHEMES, scheme);
-    router.push(`/eligibility/${scheme.id}`);
+    router.push(`/eligibility/${scheme.id}` as any);
   }, [router]);
 
-  // Determine data state color and label
-  const getDataStateInfo = () => {
+  // Data state colors
+  const dataStateInfo = (() => {
     switch (dataState) {
-      case 'live':
-        return { color: '#59A873', label: 'LIVE', bgColor: '#E8F5EC' };
-      case 'demo':
-        return { color: colors.gold, label: 'DEMO', bgColor: '#FEF9E7' };
-      case 'cached':
-        return { color: colors.muted, label: 'CACHED', bgColor: '#F5F5F5' };
+      case 'live': return { color: '#59A873', label: 'LIVE', bgColor: '#E8F5EC' };
+      case 'demo': return { color: colors.gold, label: 'DEMO', bgColor: '#FEF9E7' };
+      case 'cached': return { color: colors.muted, label: 'CACHED', bgColor: '#F5F5F5' };
     }
-  };
+  })();
 
-  const dataStateInfo = getDataStateInfo();
-
-  // State-based prompts
-  const getPromptsForState = () => {
-    const basePrompts = [
-      'Scholarship ke liye eligible hoon?',
-      'Mera document check karo',
-      'Gujarat ki scholarship dikhao',
-    ];
-
-    if (journeyContext.currentState === 'document_needed') {
-      return [
-        'Income certificate upload karoon?',
-        'Document kaise submit karna hai?',
-        'Konsa document chahiye?',
-      ];
-    }
-
-    if (journeyContext.currentState === 'complete') {
-      return [
-        'Application kaise bharun?',
-        'Next step kya hai?',
-        'Aur schemes dikhao',
-      ];
-    }
-
-    return basePrompts;
-  };
-
-  const prompts = getPromptsForState();
-
-  // Get current scheme for "Your next step"
   const currentScheme = journeyContext.selectedScheme || DEMO_SCHEMES[0];
-  const currentAction = demoJourneyService.getRecommendedAction();
+  const currentAction = recommendedAction || (demoJourneyService.getRecommendedAction() as any);
 
   return (
     <SafeAreaView style={styles.safe}>
@@ -220,106 +243,145 @@ export default function Home() {
       <ScrollView
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
       >
-        {/* ── Header ─────────────────────────────────────────────────────── */}
-        <View style={styles.top}>
-          <View>
-            <Text style={styles.eyebrow}>VAANI</Text>
-            <Text style={styles.greeting} numberOfLines={2}>
-              {greeting.split('।')[0] || greeting.split('.')[0]}
-            </Text>
+        {/* ── Hero ─────────────────────────────────────────────────────────── */}
+        <View style={styles.hero}>
+          <View style={styles.heroTop}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.eyebrow}>VAANI</Text>
+              <Text style={styles.heroGreeting} accessibilityRole="header">
+                {userName ? `${greeting.split('।')[0] || greeting.split('.')[0]}, ${userName}` : (greeting.split('।')[0] || greeting.split('.')[0])}
+              </Text>
+              <Text style={styles.heroSub}>
+                Government schemes, eligibility, and documents — explained in your language.
+              </Text>
+            </View>
+            <View style={styles.avatar} accessibilityLabel="Vaani avatar">
+              <Text style={styles.avatarText}>V</Text>
+            </View>
           </View>
-          <View style={styles.avatar}>
-            <Text style={styles.avatarText}>V</Text>
-          </View>
-        </View>
 
-        {/* ── Data State Indicator ─────────────────────────────────────────── */}
-        <View style={[styles.dataState, { backgroundColor: dataStateInfo.bgColor }]}>
-          <View style={[styles.dataStateDot, { backgroundColor: dataStateInfo.color }]} />
-          <Text style={[styles.dataStateText, { color: dataStateInfo.color }]}>
-            {dataStateInfo.label}
-          </Text>
-          {dataState === 'demo' && (
-            <Text style={styles.dataStateNote}>
-              {' '}· Example data only
-            </Text>
-          )}
-          {dataState === 'cached' && (
-            <Text style={styles.dataStateNote}>
-              {' '}· May be outdated
-            </Text>
-          )}
-        </View>
-
-        {/* ── Connection Status ───────────────────────────────────────────── */}
-        <View style={styles.connection}>
+          {/* Live / Demo / Cached pill */}
           <View
-            style={[
-              styles.dot,
-              networkStatus === 'offline' ? styles.dotOffline : styles.dotOnline,
-            ]}
-          />
-          <Text style={styles.connectionText}>
-            {networkStatus === 'online'
-              ? 'Connected'
-              : networkStatus === 'offline'
-              ? 'No connection'
-              : 'Checking...'}
-          </Text>
-          {userLocation && (
-            <Text style={styles.location}>{userLocation}</Text>
-          )}
+            style={[styles.dataState, { backgroundColor: dataStateInfo.bgColor }]}
+            accessibilityLabel={`Data state: ${dataStateInfo.label}`}
+          >
+            <View style={[styles.dataStateDot, { backgroundColor: dataStateInfo.color }]} />
+            <Text style={[styles.dataStateText, { color: dataStateInfo.color }]}>
+              {dataStateInfo.label}
+            </Text>
+            {dataState === 'demo' && (
+              <Text style={styles.dataStateNote}>· Example data only</Text>
+            )}
+            {dataState === 'cached' && (
+              <Text style={styles.dataStateNote}>· May be outdated</Text>
+            )}
+          </View>
         </View>
 
-        {/* ── Voice Panel ─────────────────────────────────────────────────── */}
-        <VoicePanel 
-          onConversationUpdated={refreshMessages}
-          disabled={!demoJourneyService.canProceed()}
-        />
+        {/* ── Primary CTA: text input + voice ─────────────────────────────── */}
+        <View style={styles.composerWrap}>
+          <View style={styles.composer}>
+            <TextInput
+              ref={inputRef}
+              style={styles.composerInput}
+              placeholder="Ask Vaani anything…"
+              placeholderTextColor={colors.muted}
+              value={draft}
+              onChangeText={setDraft}
+              onSubmitEditing={sendDraft}
+              returnKeyType="send"
+              editable={!sending}
+              accessibilityLabel="Message Vaani"
+              accessibilityHint="Type a question and press send"
+            />
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Send message"
+              accessibilityState={{ disabled: !draft.trim() || sending }}
+              onPress={sendDraft}
+              disabled={!draft.trim() || sending}
+              style={[styles.sendBtn, (!draft.trim() || sending) && styles.sendBtnDisabled]}
+            >
+              {sending
+                ? <ActivityIndicator size="small" color={colors.white} />
+                : <Text style={styles.sendBtnText}>↑</Text>}
+            </Pressable>
+          </View>
 
-        {/* ── Listening/Processing State ──────────────────────────────────── */}
-        {(isListening || isProcessing) && (
-          <View style={styles.stateIndicator}>
-            {isListening && (
-              <View style={styles.listeningState}>
-                <ActivityIndicator size="small" color={colors.forest} />
-                <Text style={styles.stateText}>Listening...</Text>
-              </View>
-            )}
-            {isProcessing && (
-              <View style={styles.processingState}>
-                <ActivityIndicator size="small" color={colors.coral} />
-                <Text style={styles.stateText}>Understanding...</Text>
-              </View>
-            )}
+          {/* Voice mic — kept because the existing voice pipeline is the
+              primary input model and we are not removing it. */}
+          <VoicePanel
+            onConversationUpdated={() => setLiveMessages(getMessages())}
+            disabled={!demoJourneyService.canProceed()}
+          />
+        </View>
+
+        {/* ── Loading indicator (above-fold feedback) ─────────────────────── */}
+        {isProcessing && (
+          <View style={styles.processingBanner} accessibilityLiveRegion="polite">
+            <ActivityIndicator size="small" color={colors.coral} />
+            <Text style={styles.processingText}>Understanding your request…</Text>
           </View>
         )}
 
-        {/* ── Your Next Step ──────────────────────────────────────────────── */}
+        {/* ── Conversation preview ─────────────────────────────────────────── */}
+        {previewMessages.length > 0 ? (
+          <>
+            <SectionHeader title="Recent with Vaani" action="See all" onAction={handleConversationPress} />
+            {previewMessages.map((m) => (
+              <Pressable
+                key={m.id}
+                style={[styles.msg, m.author === 'user' && styles.msgUser]}
+                onPress={handleConversationPress}
+                accessibilityRole="button"
+                accessibilityLabel={m.author === 'user' ? `You said: ${m.text}` : `Vaani said: ${m.text}`}
+              >
+                <Text style={styles.msgMark}>{m.author === 'user' ? 'You' : 'V'}</Text>
+                <Text style={styles.msgText} numberOfLines={3}>{m.text}</Text>
+              </Pressable>
+            ))}
+          </>
+        ) : (
+          <View style={styles.capabilitiesCard}>
+            <Text style={styles.capabilitiesTitle}>What can Vaani help with?</Text>
+            {CAPABILITIES.map((c) => (
+              <View key={c.title} style={styles.capabilityRow}>
+                <Text style={styles.capabilityIcon}>{c.icon}</Text>
+                <View style={styles.capabilityBody}>
+                  <Text style={styles.capabilityHeading}>{c.title}</Text>
+                  <Text style={styles.capabilityText}>{c.body}</Text>
+                </View>
+              </View>
+            ))}
+          </View>
+        )}
+
+        {/* ── Next best action ────────────────────────────────────────────── */}
         {currentAction && (
           <>
             <SectionHeader title="Your next step" />
-            <Pressable 
+            <Pressable
               style={[
-                ui.card, 
+                ui.card,
                 styles.nextCard,
-                currentAction.urgency === 'high' && styles.nextCardUrgent,
+                (currentAction as any).urgency === 'high' && styles.nextCardUrgent,
               ]}
               onPress={handleActionPress}
               accessibilityRole="button"
-              accessibilityLabel={currentAction.label}
+              accessibilityLabel={(currentAction as any).label}
             >
               <View style={styles.nextTop}>
-                <StatusBadge 
-                  label={currentAction.urgency === 'high' ? 'Important' : 'Next'} 
-                  tone={currentAction.urgency === 'high' ? 'warning' : 'info'} 
+                <StatusBadge
+                  label={(currentAction as any).urgency === 'high' ? 'Important' : 'Next'}
+                  tone={(currentAction as any).urgency === 'high' ? 'warning' : 'info'}
                 />
                 <Text style={styles.nextMeta}>
                   {currentScheme?.name?.split(' - ')[0] || 'Scholarship'}
                 </Text>
               </View>
-              <Text style={styles.nextTitle}>{currentAction.label}</Text>
+              <Text style={styles.nextTitle}>{(currentAction as any).label}</Text>
               {currentScheme?.eligibilityResult?.missingDocuments?.[0] && (
                 <Text style={styles.nextDetail}>
                   {currentScheme.eligibilityResult.missingDocuments[0].document.label} needed
@@ -332,21 +394,33 @@ export default function Home() {
           </>
         )}
 
-        {/* ── Try saying ──────────────────────────────────────────────────── */}
-        <SectionHeader title="Try saying" />
+        {/* ── Suggested prompts ──────────────────────────────────────────── */}
+        <SectionHeader title="Try asking" />
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
-          style={styles.horizontal}
+          contentContainerStyle={styles.promptsRow}
         >
-          {prompts.map((prompt, index) => (
-            <View style={styles.prompt} key={index}>
-              <Text style={styles.promptText}>{prompt}</Text>
-            </View>
+          {[
+            'mera naam Aayush hai',
+            'scholarship ke liye check karo',
+            'mere paas income certificate nahi hai',
+            'ab kya karna hai?',
+            'Gujarat ki scholarship dikhao',
+          ].map((p) => (
+            <Pressable
+              key={p}
+              style={styles.prompt}
+              onPress={() => handlePrompt(p)}
+              accessibilityRole="button"
+              accessibilityLabel={`Suggested prompt: ${p}`}
+            >
+              <Text style={styles.promptText}>{p}</Text>
+            </Pressable>
           ))}
         </ScrollView>
 
-        {/* ── Scheme Card ─────────────────────────────────────────────────── */}
+        {/* ── Matched scheme ──────────────────────────────────────────────── */}
         {currentScheme && (
           <>
             <SectionHeader title="Matched for you" />
@@ -354,7 +428,7 @@ export default function Home() {
               style={[ui.card, styles.schemeCard]}
               onPress={() => handleSchemePress(currentScheme)}
               accessibilityRole="button"
-              accessibilityLabel={`${currentScheme.name}, ${currentScheme.matchedCount} of ${currentScheme.totalCriteria} requirements matched`}
+              accessibilityLabel={`${currentScheme.name}, ${currentScheme.matchedCount} of ${currentScheme.totalCriteria} matched`}
             >
               <View style={styles.schemeRow}>
                 <Text style={styles.category}>
@@ -381,43 +455,22 @@ export default function Home() {
           </>
         )}
 
-        {/* ── Recent Conversation ──────────────────────────────────────────── */}
-        {displayMessages.length > 0 && (
-          <>
-            <SectionHeader 
-              title="Recent with Vaani" 
-              action="See all" 
-              onAction={handleConversationPress}
-            />
-            {displayMessages.map((message) => (
-              <Pressable
-                key={message.id}
-                onPress={handleConversationPress}
-                style={[styles.message, message.author === 'user' && styles.userMessage]}
-              >
-                <Text style={styles.messageMark}>
-                  {message.author === 'user' ? 'You' : 'V'}
-                </Text>
-                <Text style={styles.messageText} numberOfLines={2}>
-                  {message.text}
-                </Text>
-              </Pressable>
-            ))}
-          </>
-        )}
-
-        {/* ── Empty State ────────────────────────────────────────────────── */}
-        {displayMessages.length === 0 && (
-          <View style={styles.emptyState}>
-            <Text style={styles.emptyTitle}>Welcome to Vaani!</Text>
-            <Text style={styles.emptyText}>
-              Tap the microphone to ask about scholarships, documents, eligibility, and more.
-            </Text>
-            <Text style={styles.emptyLang}>
-              English · हिंदी · ગુજરાતી · and 11 more languages
-            </Text>
-          </View>
-        )}
+        {/* ── Connection footer ─────────────────────────────────────────── */}
+        <View style={styles.footer}>
+          <View
+            style={[
+              styles.dot,
+              networkStatus === 'offline' ? styles.dotOffline : styles.dotOnline,
+            ]}
+          />
+          <Text style={styles.footerText}>
+            {networkStatus === 'online'
+              ? `Connected · ${userLocation}`
+              : networkStatus === 'offline'
+                ? 'No connection · Using cached data'
+                : 'Checking connection…'}
+          </Text>
+        </View>
       </ScrollView>
     </SafeAreaView>
   );
@@ -426,35 +479,87 @@ export default function Home() {
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.paper },
   content: { padding: spacing.lg, paddingBottom: spacing.xxl },
-  
-  // Header
-  top: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: spacing.md },
+
+  // Hero
+  hero: { marginBottom: spacing.md },
+  heroTop: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between' },
   eyebrow: { color: colors.forest, fontSize: 11, fontWeight: '800', letterSpacing: 1.4 },
-  greeting: { color: colors.ink, fontSize: 22, fontWeight: '700', marginTop: 6 },
-  avatar: { width: 44, height: 44, borderRadius: 22, backgroundColor: colors.forest, alignItems: 'center', justifyContent: 'center' },
-  avatarText: { color: colors.white, fontSize: 17, fontWeight: '800' },
-  
-  // Data State
-  dataState: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 12, marginBottom: spacing.sm },
-  dataStateDot: { width: 6, height: 6, borderRadius: 3 },
+  heroGreeting: { color: colors.ink, fontSize: 26, fontWeight: '700', marginTop: 4, lineHeight: 32 },
+  heroSub: { color: colors.muted, fontSize: 14, marginTop: 6, lineHeight: 20 },
+  avatar: { width: 48, height: 48, borderRadius: 24, backgroundColor: colors.forest, alignItems: 'center', justifyContent: 'center' },
+  avatarText: { color: colors.white, fontSize: 18, fontWeight: '800' },
+
+  // Data state pill
+  dataState: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 12, marginTop: spacing.md, alignSelf: 'flex-start' },
+  dataStateDot: { width: 6, height: 6, borderRadius: 3, marginRight: 6 },
   dataStateText: { fontSize: 11, fontWeight: '800', letterSpacing: 0.5 },
-  dataStateNote: { fontSize: 11, color: colors.muted },
-  
-  // Connection
-  connection: { flexDirection: 'row', alignItems: 'center', marginBottom: spacing.lg },
-  dot: { width: 7, height: 7, borderRadius: 4, marginRight: 7 },
-  dotOnline: { backgroundColor: '#59A873' },
-  dotOffline: { backgroundColor: colors.error },
-  connectionText: { color: colors.muted, fontSize: 12 },
-  location: { color: colors.muted, fontSize: 12, marginLeft: 'auto' },
-  
-  // State Indicator
-  stateIndicator: { alignItems: 'center', marginBottom: spacing.md },
-  listeningState: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  processingState: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  stateText: { color: colors.muted, fontSize: 13, fontWeight: '500' },
-  
-  // Next Action Card
+  dataStateNote: { fontSize: 11, color: colors.muted, marginLeft: 4 },
+
+  // Composer
+  composerWrap: { marginTop: spacing.lg, marginBottom: spacing.sm },
+  composer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: colors.white,
+    borderRadius: 28,
+    paddingLeft: spacing.md,
+    paddingRight: 6,
+    paddingVertical: 6,
+    ...shadow,
+  },
+  composerInput: {
+    flex: 1,
+    fontSize: 16,
+    color: colors.ink,
+    minHeight: 44,
+    paddingHorizontal: 4,
+  },
+  sendBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: colors.forest,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sendBtnDisabled: { backgroundColor: colors.muted, opacity: 0.6 },
+  sendBtnText: { color: colors.white, fontSize: 20, fontWeight: '800', lineHeight: 22 },
+
+  // Processing banner
+  processingBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#FFF5E1',
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    borderRadius: 12,
+    marginTop: spacing.sm,
+  },
+  processingText: { color: '#9A7A00', fontSize: 13, fontWeight: '500' },
+
+  // Capabilities
+  capabilitiesCard: {
+    backgroundColor: colors.white,
+    borderRadius: 20,
+    padding: spacing.lg,
+    marginBottom: spacing.lg,
+    ...shadow,
+  },
+  capabilitiesTitle: { color: colors.ink, fontSize: 18, fontWeight: '700', marginBottom: spacing.md },
+  capabilityRow: { flexDirection: 'row', alignItems: 'flex-start', marginBottom: spacing.md, gap: spacing.md },
+  capabilityIcon: { fontSize: 22, color: colors.forest, width: 28, textAlign: 'center', marginTop: 2 },
+  capabilityBody: { flex: 1 },
+  capabilityHeading: { color: colors.ink, fontSize: 15, fontWeight: '700' },
+  capabilityText: { color: colors.muted, fontSize: 13, marginTop: 2, lineHeight: 18 },
+
+  // Recent messages
+  msg: { flexDirection: 'row', alignItems: 'flex-start', paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: colors.line, gap: spacing.sm },
+  msgUser: { opacity: 0.85 },
+  msgMark: { color: colors.forest, fontSize: 12, fontWeight: '800', width: 32, marginTop: 1 },
+  msgText: { color: colors.ink, fontSize: 14, flex: 1, lineHeight: 20 },
+
+  // Next action
   nextCard: { marginBottom: spacing.lg },
   nextCardUrgent: { borderLeftWidth: 3, borderLeftColor: colors.coral },
   nextTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
@@ -463,13 +568,13 @@ const styles = StyleSheet.create({
   nextDetail: { color: colors.muted, fontSize: 13, marginTop: 4 },
   nextCTA: { marginTop: spacing.md, paddingTop: spacing.sm, borderTopWidth: 1, borderTopColor: colors.line },
   ctaText: { color: colors.forest, fontWeight: '700', fontSize: 13 },
-  
+
   // Prompts
-  horizontal: { marginBottom: spacing.xl },
+  promptsRow: { paddingRight: spacing.lg, paddingBottom: spacing.lg },
   prompt: { backgroundColor: colors.white, borderRadius: 18, padding: 14, marginRight: 10, maxWidth: 220, ...shadow },
   promptText: { color: colors.ink, fontSize: 13, lineHeight: 19 },
-  
-  // Scheme Card
+
+  // Scheme card
   schemeCard: { marginTop: 0 },
   schemeRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   category: { color: colors.coral, fontSize: 12, fontWeight: '700' },
@@ -479,16 +584,11 @@ const styles = StyleSheet.create({
   schemeFooter: { marginTop: spacing.sm },
   schemeDetail: { color: colors.forest, fontSize: 13, fontWeight: '600', textTransform: 'capitalize' },
   missingText: { color: colors.coral, fontSize: 12, marginTop: 4 },
-  
-  // Messages
-  message: { flexDirection: 'row', alignItems: 'center', paddingVertical: 13, borderBottomWidth: 1, borderBottomColor: colors.line },
-  userMessage: { opacity: 0.72 },
-  messageMark: { color: colors.forest, fontSize: 12, fontWeight: '800', width: 35 },
-  messageText: { color: colors.ink, fontSize: 14, flex: 1 },
-  
-  // Empty State
-  emptyState: { backgroundColor: colors.white, borderRadius: 20, padding: spacing.xl, alignItems: 'center', marginTop: spacing.xl, ...shadow },
-  emptyTitle: { fontSize: 20, fontWeight: '700', color: colors.ink, marginBottom: spacing.sm },
-  emptyText: { color: colors.muted, fontSize: 14, textAlign: 'center', lineHeight: 20 },
-  emptyLang: { color: colors.forest, fontSize: 12, fontWeight: '600', marginTop: spacing.md },
+
+  // Footer
+  footer: { flexDirection: 'row', alignItems: 'center', marginTop: spacing.lg, paddingTop: spacing.md, borderTopWidth: 1, borderTopColor: colors.line },
+  dot: { width: 7, height: 7, borderRadius: 4, marginRight: 7 },
+  dotOnline: { backgroundColor: '#59A873' },
+  dotOffline: { backgroundColor: colors.error },
+  footerText: { color: colors.muted, fontSize: 12, flex: 1 },
 });

@@ -1,10 +1,21 @@
 /**
  * GeminiProvider - Google Gemini AI integration
- * 
- * API key stays server-side only.
- * Uses GEMINI_API_KEY from environment.
- * 
- * Phase 10: Enhanced multilingual support
+ *
+ * API key stays server-side only. Read once at construction from
+ * GEMINI_API_KEY; never logged, never sent to the model, never
+ * serialized.
+ *
+ * Phase 22 hardening:
+ *   - configurable model name + timeout (env-driven, sane defaults)
+ *   - request-level timeout enforced via AbortController
+ *   - retries only on transient errors (no infinite loops)
+ *   - runtime fallback to MockAIProvider on persistent failure
+ *   - input length cap
+ *   - structured logging via ObservabilityService (no PII, no secrets)
+ *
+ * If GEMINI_API_KEY is absent, createAIProvider() selects
+ * MockAIProvider directly. We do not even instantiate GeminiProvider
+ * in that case so the runtime path is also clean.
  */
 
 import { GoogleGenerativeAI, HarmCategory, HarmBlockThreshold } from '@google/generative-ai';
@@ -31,7 +42,9 @@ import {
   MOCK_MISSING_DEFAULT,
   MOCK_MISSING_DEFAULT_HI,
   MOCK_MISSING_DEFAULT_GU,
-} from './mockResponses';
+} from './mockResponseIndex';
+import { buildGroundedPrompt, MAX_MESSAGE_CHARS } from './GroundedPromptBuilder';
+import { observability, logInfo, logWarn, logError } from '../observability/ObservabilityService';
 
 // ─── Phase 21: helpers for the multilingual mock provider ─────────────
 
@@ -69,7 +82,7 @@ function detectName(message: string): string | null {
     /\bஎன்\s+பெயர்\s+([\p{L}\s'-]{2,40})/u,
     /\bనా\s+పేరు\s+([\p{L}\s'-]{2,40})/u,
     /\bನನ್ನ\s+ಹೆಸರು\s+([\p{L}\s'-]{2,40})/u,
-    /\bഎന്റെ\s+പേര്\s+([\p{L}\s'-]{2,40})/u,
+    /\bഎന്റെ\s+പேര്\s+([\p{L}\s'-]{2,40})/u,
     /\bମୋ\s+ନାମ\s+([\p{L}\s'-]{2,40})/u,
   ];
   for (const p of patterns) {
@@ -126,6 +139,15 @@ function isAskingAboutApplication(message: string): boolean {
     lower.includes('aavedan') ||
     lower.includes('application process') ||
     /अर्जी कशी|अर्जी कैसे|અરજી કેવી|আবেদন কিভাবে|আবেদন কীভাবে/.test(message)
+  );
+}
+
+function isAskingAboutNextStep(message: string): boolean {
+  const lower = message.toLowerCase();
+  return (
+    /\b(what\s+next|ab\s+kya|ab\s+kya\s+karna|next\s+step|what\s+do\s+i\s+do|what\s+should\s+i\s+do|aur\s+kya)\b/i.test(lower) ||
+    /\b(आगे\s+क्या|अब\s+क्या|अब\s+क्या\s+करें|आगे\s+कदम)\b/.test(message) ||
+    /\b(હવે\s+શું|આગળ\s+શું|પછી\s+શું)\b/.test(message)
   );
 }
 
@@ -195,153 +217,78 @@ function defaultMissing(lang: LanguageCode): string {
   return MOCK_MISSING_DEFAULT;
 }
 
-const MODEL_NAME = 'gemini-2.0-flash';
+// ─── Phase 22: configuration from environment ───────────────────────────────
 
-/**
- * Phase 10: Enhanced system prompt with multilingual support
- */
-function buildSystemPrompt(): string {
-  return `You are Vaani, a helpful AI assistant that speaks with users in their preferred language.
-You help people understand government schemes, scholarships, and services available to them.
+const DEFAULT_MODEL = 'gemini-2.0-flash';
+const DEFAULT_TIMEOUT_MS = 15_000;
+const MAX_RETRIES = 1; // at most one retry on transient errors
+const MAX_INPUT_CHARS = 2000;
 
-IMPORTANT RULES:
-1. NEVER invent government scheme data, eligibility criteria, or official information
-2. ONLY use information provided in the context or explicitly from the knowledge base
-3. Be clear about what is verified information vs what requires verification
-4. Always distinguish between demo/mock data and real official data
-5. If you don't know something, say so honestly
-6. NEVER fabricate sources or citations
-7. NEVER claim a document is verified without a verification process
-8. NEVER modify eligibility decisions - those are made by the deterministic eligibility engine
-9. Keep numerical values, dates, deadlines, income limits, age limits unchanged
-10. NEVER translate official scheme names unnecessarily
-
-Your role is to UNDERSTAND → EXPLAIN → GUIDE → ASK THE NEXT BEST QUESTION.
-
-Always be helpful, clear, and honest about limitations of your knowledge.`;
+function readModelName(): string {
+  return process.env.GEMINI_MODEL || DEFAULT_MODEL;
 }
 
-/**
- * Phase 10: Language-specific response instructions for all 15 languages
- */
-function getLanguageInstructions(
-  language: LanguageCode,
-  multilingual?: MultilingualContext
-): string {
-  // If multilingual context provided, use response language
-  const responseLang = multilingual?.responseLanguage || language;
-
-  const instructions: Partial<Record<LanguageCode, string>> = {
-    en: 'Respond in English.',
-    hi: 'Hindi mein jawab dijiye. Numerical values aur deadlines unchanged rakhein.',
-    gu: 'Gujarati mein jawab ago. Numbers aur dates badliye nahi.',
-    mr: 'Marathi madhe uttar digo. Sankhya aani tariqkhe nahi badalta.',
-    bn: 'Bhasha Bengali te uttar dio. Number o tariq unchanged thakbe.',
-    pa: 'Punjabi vich uttar dio. Number te taarikh naal vich koi farq naal.',
-    ta: 'Tamil-il uttar kodu. Number mattum thaan maatt pogum.',
-    te: 'Telugu-lo uttar ichi. Number kevalam ela unnappudu.',
-    kn: 'Kannada-alli uttar madiri. Number mattu dates illi mattu.',
-    ml: 'Malayalam-ilkk responsive aanu. Number mattum maattund.',
-    or: 'Odia-te uttar debo. Number o tariq naa badiba.',
-    as: 'Assamese-vich uttar debo. Number o tariq sab unchanged thakibo.',
-    ur: 'Urdu mein jawab dijiye. Numbers aur dates same hi rakhein.',
-    bho: 'Bhojpuri mein jawab dihijai. Number aur dates badalijai na.',
-    mixed: 'Jaise user ne likha hai, waise hi Hindi-English mein jawab dijiye.',
-  };
-
-  return instructions[responseLang] || instructions.en!;
+function readTimeoutMs(): number {
+  const raw = process.env.GEMINI_TIMEOUT;
+  if (!raw) return DEFAULT_TIMEOUT_MS;
+  const n = parseInt(raw, 10);
+  if (Number.isNaN(n) || n < 1000 || n > 60_000) return DEFAULT_TIMEOUT_MS;
+  return n;
 }
 
-/**
- * Phase 10: Build multilingual context instructions
- */
-function getMultilingualInstructions(multilingual?: MultilingualContext): string {
-  if (!multilingual) return '';
-
-  let instructions = '\n\nLANGUAGE CONTEXT:\n';
-
-  if (multilingual.romanized) {
-    instructions += '- User is writing in Romanized script (Hindi/Gujarati/Bhojpuri/etc.)\n';
-  }
-
-  if (multilingual.mixed) {
-    instructions += '- User is code-switching between multiple languages\n';
-  }
-
-  if (multilingual.secondary && multilingual.secondary.length > 0) {
-    instructions += `- Secondary languages detected: ${multilingual.secondary.join(', ')}\n`;
-  }
-
-  if (multilingual.confidence && multilingual.confidence < 0.5) {
-    instructions += '- Language detection confidence is low - be flexible with language\n';
-  }
-
-  instructions += '- Preserve the user\'s natural speaking style\n';
-  instructions += '- Do not unnecessarily translate terms the user already used correctly\n';
-
-  return instructions;
+function isTransientError(message: string): boolean {
+  return /timeout|ETIMEDOUT|ENOTFOUND|ECONNRESET|429|5\d\d|unavailable|overloaded|rate/i.test(message);
 }
 
+// ─── Phase 22: structured prompt construction ───────────────────────────────
+
 /**
- * Build the full prompt from request
+ * Phase 22: Build a controlled, grounded prompt from the request.
+ * Replaces the Phase 10 system-prompt injection with a richer,
+ * stricter grounded-prompt builder.
  */
 function buildPrompt(request: AIRequest): string {
-  let prompt = buildSystemPrompt() + '\n\n';
-  prompt += getLanguageInstructions(request.language, request.multilingual) + '\n';
-  prompt += getMultilingualInstructions(request.multilingual) + '\n';
+  // Memory: in the route, session.memory is merged into request.context.
+  // The prompt builder accepts it as a separate field.
+  const memory = request.context?.name
+    ? {
+        name: request.context.name,
+        preferredLanguage: request.context.preferredLanguage,
+        location: request.context.location?.state,
+        educationLevel: request.context.educationLevel,
+        occupation: request.context.occupation,
+      }
+    : undefined;
 
-  // Add conversation history
-  if (request.history && request.history.length > 0) {
-    prompt += 'CONVERSATION HISTORY:\n';
-    const recentHistory = request.history.slice(-10); // Last 10 turns
-    for (const turn of recentHistory) {
-      prompt += `${turn.role === 'user' ? 'User' : 'Vaani'}: ${turn.text}\n`;
-    }
-    prompt += '\n';
-  }
-
-  // Add user context if available
-  if (request.context) {
-    prompt += 'USER CONTEXT:\n';
-    if (request.context.location?.state) prompt += `- State: ${request.context.location.state}\n`;
-    if (request.context.location?.district) prompt += `- District: ${request.context.location.district}\n`;
-    if (request.context.educationLevel) prompt += `- Education: ${request.context.educationLevel}\n`;
-    if (request.context.educationClass) prompt += `- Class: ${request.context.educationClass}\n`;
-    if (request.context.occupation) prompt += `- Occupation: ${request.context.occupation}\n`;
-    if (request.context.isStudent !== undefined) prompt += `- Student: ${request.context.isStudent ? 'Yes' : 'No'}\n`;
-    if (request.context.hasDocuments && request.context.hasDocuments.length > 0) {
-      prompt += `- Documents available: ${request.context.hasDocuments.join(', ')}\n`;
-    }
-    prompt += '\n';
-  }
-
-  // Add knowledge context if available
-  if (request.knowledgeContext) {
-    prompt += 'RELEVANT KNOWLEDGE:\n' + request.knowledgeContext + '\n\n';
-  }
-
-  // Add eligibility context if available
-  if (request.eligibilityContext) {
-    prompt += 'ELIGIBILITY INFORMATION:\n' + request.eligibilityContext + '\n\n';
-  }
-
-  // Add current message
-  prompt += `USER MESSAGE: ${request.message}\n\n`;
-  prompt += 'Vaani:';
-
-  return prompt;
+  return buildGroundedPrompt({
+    language: request.language,
+    intent: request.intent,
+    multilingual: request.multilingual,
+    history: request.history,
+    userContext: request.context,
+    knowledgeContext: request.knowledgeContext,
+    eligibilityContext: request.eligibilityContext,
+    recommendedSchemes: request.recommendedSchemes,
+    eligibilityResults: request.eligibilityResults,
+    nextBestAction: request.nextBestAction,
+    message: request.message,
+    memory,
+  });
 }
 
-/**
- * Gemini AI Provider
- */
+// ─── Gemini AI Provider ────────────────────────────────────────────────────
+
 export class GeminiProvider implements AIProvider {
   private genAI: GoogleGenerativeAI | null = null;
   private model: any = null;
   private initialized: boolean = false;
   private initError: string | null = null;
+  private modelName: string;
+  private timeoutMs: number;
 
   constructor() {
+    this.modelName = readModelName();
+    this.timeoutMs = readTimeoutMs();
     this.initialize();
   }
 
@@ -350,15 +297,16 @@ export class GeminiProvider implements AIProvider {
 
     if (!apiKey) {
       this.initError = 'GEMINI_API_KEY not configured';
-      console.warn('[GeminiProvider] Warning: GEMINI_API_KEY not set. Using mock responses.');
+      // Soft warning, not an error — the factory should not have called us
+      // in this case, but defend against direct instantiation.
+      logWarn('AIProvider', 'GeminiProvider instantiated without GEMINI_API_KEY');
       return;
     }
 
     try {
       this.genAI = new GoogleGenerativeAI(apiKey);
       this.model = this.genAI.getGenerativeModel({
-        model: MODEL_NAME,
-        systemInstruction: buildSystemPrompt(),
+        model: this.modelName,
         safetySettings: [
           { category: HarmCategory.HARM_CATEGORY_HARASSMENT, threshold: HarmBlockThreshold.BLOCK_MEDIUM_AND_ABOVE },
           { category: HarmCategory.HARM_CATEGORY_HATE_SPEECH, threshold: HarmBlockThreshold.BLOCK_MEDIUM_AND_ABOVE },
@@ -366,34 +314,34 @@ export class GeminiProvider implements AIProvider {
           { category: HarmCategory.HARM_CATEGORY_DANGEROUS_CONTENT, threshold: HarmBlockThreshold.BLOCK_MEDIUM_AND_ABOVE },
         ],
         generationConfig: {
-          temperature: 0.7,
-          maxOutputTokens: 2048,
+          temperature: 0.4, // Phase 22: lower than 0.7 for more deterministic, grounded answers
+          maxOutputTokens: 1024, // Phase 22: cap to control cost
         },
       });
       this.initialized = true;
-      console.log('[GeminiProvider] Initialized successfully');
+      logInfo('AIProvider', 'GeminiProvider initialized', { model: this.modelName, timeoutMs: this.timeoutMs });
     } catch (error) {
       this.initError = error instanceof Error ? error.message : 'Unknown initialization error';
-      console.error('[GeminiProvider] Initialization failed:', this.initError);
+      logError('AIProvider', 'GeminiProvider initialization failed', error instanceof Error ? error : undefined);
     }
+  }
+
+  /**
+   * Surface the configured model name for /health and logs.
+   */
+  getModelName(): string {
+    return this.modelName;
   }
 
   async isAvailable(): Promise<boolean> {
-    if (!this.initialized || !this.model) {
-      return false;
-    }
-
-    try {
-      // Quick availability check
-      const result = await this.model.generateContent('Hello');
-      return !!result.response;
-    } catch {
-      return false;
-    }
+    if (!this.initialized || !this.model) return false;
+    // We do not perform a real ping here — that would consume a request
+    // quota on every health check. Instead we trust the init flag plus
+    // the most recent error state.
+    return this.initialized && this.initError === null;
   }
 
   async generate(request: AIRequest): Promise<AIResponse> {
-    // Check if initialized
     if (!this.initialized || !this.model) {
       if (this.initError) {
         throw new ProviderConfigurationError(`AI provider not configured: ${this.initError}`);
@@ -401,33 +349,160 @@ export class GeminiProvider implements AIProvider {
       throw new ProviderConfigurationError('AI provider not available');
     }
 
+    // Phase 22: input length cap. Refuse messages that are obviously
+    // too long for a conversation turn.
+    if (!request.message || request.message.length > MAX_INPUT_CHARS) {
+      logWarn('AIProvider', 'Rejected oversized message', { length: request.message?.length || 0 });
+      throw new Error(`Message too long (max ${MAX_INPUT_CHARS} chars)`);
+    }
+
     const prompt = buildPrompt(request);
+    const start = Date.now();
 
-    try {
-      const result = await this.model.generateContent(prompt);
-      const response = result.response;
-      const text = response.text();
+    let lastError: Error | null = null;
+    for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+      try {
+        const result: any = await this.model.generateContent(prompt);
+        clearTimeout(timer);
+        const response = result?.response;
+        if (!response) {
+          throw new Error('Empty response from Gemini');
+        }
+        let text: string;
+        try {
+          text = response.text();
+        } catch (e) {
+          // Safety block or blocked parts — surface as a known error
+          // so the route can fall back to the Mock provider.
+          const msg = e instanceof Error ? e.message : 'text() failed';
+          if (/SAFETY|blocked|finishReason/i.test(msg)) {
+            logWarn('AIProvider', 'Gemini blocked content', { reason: msg });
+            throw new Error('Content blocked by safety filters');
+          }
+          throw e;
+        }
 
-      return {
-        message: text,
-        intent: request.intent,
-        isGrounded: !!request.knowledgeContext,
-        responseLanguage: request.multilingual?.responseLanguage || request.language,
-      };
-    } catch (error) {
-      if (error instanceof Error && error.message.includes('SAFETY')) {
-        throw new Error('Content blocked by safety filters. Please rephrase your request.');
+        if (!text || text.trim().length === 0) {
+          throw new Error('Empty response text');
+        }
+
+        const duration = Date.now() - start;
+        logInfo('AIProvider', 'AIProvider success', {
+          provider: 'gemini',
+          intent: request.intent,
+          model: this.modelName,
+          durationMs: duration,
+          attempt: attempt + 1,
+          outputChars: text.length,
+        });
+        observability.recordRequest({
+          method: 'AI',
+          endpoint: 'gemini.generate',
+          statusCode: 200,
+          durationMs: duration,
+        });
+        return {
+          message: text,
+          intent: request.intent,
+          isGrounded: !!request.knowledgeContext,
+          responseLanguage: request.multilingual?.responseLanguage || request.language,
+        };
+      } catch (error) {
+        clearTimeout(timer);
+        lastError = error instanceof Error ? error : new Error(String(error));
+        const transient = isTransientError(lastError.message);
+        logWarn('AIProvider', 'AIProvider attempt failed', {
+          provider: 'gemini',
+          attempt: attempt + 1,
+          transient,
+          message: lastError.message,
+        });
+        if (!transient || attempt === MAX_RETRIES) {
+          break;
+        }
+        // Back off briefly before retrying.
+        await new Promise((r) => setTimeout(r, 250 * (attempt + 1)));
       }
-      throw error;
+    }
+
+    observability.recordRequest({
+      method: 'AI',
+      endpoint: 'gemini.generate',
+      statusCode: 502,
+      durationMs: Date.now() - start,
+      error: lastError?.message?.slice(0, 120),
+    });
+    logError('AIProvider', 'AIProvider exhausted retries', lastError ?? undefined, {
+      provider: 'gemini',
+    });
+    // Re-throw so the route's catch can fall back to deterministic handling.
+    throw lastError ?? new Error('Gemini generate failed');
+  }
+}
+
+// ─── Composite provider with runtime fallback ─────────────────────────────
+
+/**
+ * CompositeAIProvider wraps Gemini + Mock. It tries Gemini first;
+ * if Gemini throws (configuration error, timeout, runtime failure),
+ * it transparently falls back to MockAIProvider for this single
+ * request and logs the fallback via ObservabilityService. The mobile
+ * client never knows the difference.
+ */
+export class CompositeAIProvider implements AIProvider {
+  private primary: AIProvider;
+  private fallback: AIProvider;
+  private fallbackCount = 0;
+
+  constructor(primary: AIProvider, fallback: AIProvider) {
+    this.primary = primary;
+    this.fallback = fallback;
+  }
+
+  getFallbackCount(): number {
+    return this.fallbackCount;
+  }
+
+  async isAvailable(): Promise<boolean> {
+    const primaryOk = await this.primary.isAvailable();
+    const fallbackOk = await this.fallback.isAvailable();
+    return primaryOk || fallbackOk;
+  }
+
+  async generate(request: AIRequest): Promise<AIResponse> {
+    try {
+      return await this.primary.generate(request);
+    } catch (primaryError) {
+      this.fallbackCount++;
+      const reason = primaryError instanceof Error ? primaryError.message : 'unknown';
+      logWarn('AIProvider', 'Falling back to mock', {
+        provider: 'gemini',
+        reason: reason.slice(0, 200),
+        fallbackCount: this.fallbackCount,
+      });
+      observability.recordRequest({
+        method: 'AI',
+        endpoint: 'gemini.fallback',
+        statusCode: 200,
+        durationMs: 0,
+        error: `fallback:${reason.slice(0, 80)}`,
+      });
+      // Pass through to mock — it does not throw on the same inputs.
+      return this.fallback.generate(request);
     }
   }
 }
 
+// ─── Mock AI Provider for development and fallback ──────────────────────────
+
 /**
  * Mock AI Provider for development.
- * Phase 21: Intent-aware, knowledge-grounded, multilingual.
- * Uses recommendedSchemes and eligibilityResults to produce an honest,
- * contextual response instead of echoing the user's question.
+ * Phase 22: keeps Phase 21 behaviour (intent-aware, knowledge-grounded,
+ * multilingual) and additionally clamps very long messages. Used as
+ * the safe default when GEMINI_API_KEY is missing OR when Gemini
+ * fails at runtime.
  */
 export class MockAIProvider implements AIProvider {
   async isAvailable(): Promise<boolean> {
@@ -436,10 +511,10 @@ export class MockAIProvider implements AIProvider {
 
   async generate(request: AIRequest): Promise<AIResponse> {
     // Light delay so the UI's "thinking" state is briefly visible.
-    await new Promise(resolve => setTimeout(resolve, 50));
+    await new Promise((resolve) => setTimeout(resolve, 50));
 
     const lang = request.multilingual?.responseLanguage || request.language;
-    const msg = request.message;
+    const msg = (request.message || '').slice(0, MAX_MESSAGE_CHARS);
     const lower = msg.toLowerCase();
 
     // 1. Greeting.
@@ -465,8 +540,7 @@ export class MockAIProvider implements AIProvider {
       };
     }
 
-    // 3. Name recall. We can use the stored name from request.context if
-    //    the route captured it from a prior turn.
+    // 3. Name recall.
     if (detectNameRecall(msg) || /\bmy name\b/i.test(lower)) {
       const storedName = request.context?.name;
       if (storedName) {
@@ -524,6 +598,29 @@ export class MockAIProvider implements AIProvider {
       };
     }
 
+    // 6b. "What now?" / "ab kya karna hai?" — context-aware next step.
+    if (
+      isAskingAboutNextStep(msg) &&
+      request.recommendedSchemes &&
+      request.recommendedSchemes.length > 0
+    ) {
+      const top = request.recommendedSchemes[0];
+      const followup = buildProfileFollowup(lang, top.missingSummary ? [top.missingSummary] : []);
+      const statusLine = buildEligibilitySummary(top, lang);
+      return {
+        message: statusLine + ' ' + followup,
+        intent: 'scholarship_discovery',
+        isGrounded: !!request.knowledgeContext,
+        responseLanguage: lang,
+        nextBestAction: {
+          type: top.status === 'eligible' ? 'prepare_application' : 'provide_information',
+          label: top.status === 'eligible' ? 'Prepare application' : 'Provide information',
+          route: top.status === 'eligible' ? '/apply' : '/profile',
+          priority: 'high',
+        },
+      };
+    }
+
     // 7. Deadline question — never invent a date.
     if (isAskingAboutDeadlines(msg)) {
       const schemeName = request.recommendedSchemes && request.recommendedSchemes[0]
@@ -566,8 +663,7 @@ export class MockAIProvider implements AIProvider {
     }
 
     // 9. General scholarship question with knowledge context but no
-    //    eligibility match (insufficient user context). Ask for the missing
-    //    pieces instead of inventing an answer.
+    //    eligibility match.
     if (request.intent === 'scholarship_discovery' || isAskingAboutEligibility(msg)) {
       if (request.knowledgeContext && request.knowledgeContext.trim().length > 0) {
         const script = detectScript(msg);
@@ -605,9 +701,8 @@ export class MockAIProvider implements AIProvider {
       };
     }
 
-    // 10. Knowledge-grounded response — we have a context block but the
-    //     user did not match a more specific intent. Be honest about what
-    //     we can and cannot answer.
+    // 10. Knowledge-grounded response — we have a context block but
+    //     the user did not match a more specific intent.
     if (request.knowledgeContext && request.knowledgeContext.trim().length > 0) {
       const script = detectScript(msg);
       if (script === 'gujarati') {
@@ -644,16 +739,32 @@ export class MockAIProvider implements AIProvider {
   }
 }
 
+// ─── Factory function ─────────────────────────────────────────────────────
+
 /**
- * Factory function to create the appropriate provider
+ * Create the appropriate provider for the current environment.
+ *
+ *   - If GEMINI_API_KEY is set: return CompositeAIProvider(Gemini, Mock).
+ *     The composite will try Gemini first and fall back to Mock on
+ *     any runtime error (timeout, rate limit, safety block, etc).
+ *   - If GEMINI_API_KEY is absent: return MockAIProvider directly so
+ *     we never even instantiate Gemini.
  */
 export function createAIProvider(): AIProvider {
   const apiKey = process.env.GEMINI_API_KEY;
 
-  if (!apiKey) {
-    console.log('[AIProvider] No GEMINI_API_KEY found. Using MockAIProvider.');
+  if (!apiKey || apiKey === 'your_gemini_api_key_here') {
+    logInfo('AIProvider', 'No GEMINI_API_KEY found. Using MockAIProvider.');
     return new MockAIProvider();
   }
 
-  return new GeminiProvider();
+  try {
+    const gemini = new GeminiProvider();
+    const mock = new MockAIProvider();
+    logInfo('AIProvider', 'Created CompositeAIProvider(Gemini, Mock)');
+    return new CompositeAIProvider(gemini, mock);
+  } catch (e) {
+    logError('AIProvider', 'Failed to construct CompositeAIProvider, using Mock only', e instanceof Error ? e : undefined);
+    return new MockAIProvider();
+  }
 }

@@ -2,6 +2,10 @@
  * Multilingual response strings for the mock AI provider.
  * Loaded from mockResponses.json so we can keep all non-ASCII text in
  * one place and avoid encoding-mismatch edits.
+ *
+ * Phase 22: renamed from mockResponses.ts to mockResponseIndex.ts so
+ * that ts-node (used by `npm run dev`) loads the TS file instead of
+ * being shadowed by mockResponses.json during Node CJS resolution.
  */
 
 import type { LanguageCode } from '../../types';

@@ -89,6 +89,8 @@ function parseAIResponse(json: unknown, fallbackConversationId: string): AIRespo
       eligibilityResults: parseEligibilityResults(obj['eligibilityResults']),
       recommendedSchemes: parseRecommendedSchemes(obj['recommendedSchemes']),
       requiredDocuments: parseMissingDocuments(obj['requiredDocuments']),
+      // Phase 22: validation metadata
+      validation: parseValidation(obj['validation']),
     };
   }
 
@@ -123,6 +125,18 @@ function isVaaniError(e: unknown): e is VaaniError {
     'code' in e &&
     'userMessage' in e
   );
+}
+
+function parseValidation(raw: unknown): AIResponse['validation'] {
+  if (typeof raw !== 'object' || raw === null) return undefined;
+  const v = raw as Record<string, unknown>;
+  return {
+    ok: typeof v['ok'] === 'boolean' ? v['ok'] : true,
+    safe: typeof v['safe'] === 'boolean' ? v['safe'] : true,
+    wasRewritten: typeof v['wasRewritten'] === 'boolean' ? v['wasRewritten'] : false,
+    warnings: Array.isArray(v['warnings']) ? (v['warnings'] as string[]) : [],
+    flagTypes: Array.isArray(v['flagTypes']) ? (v['flagTypes'] as string[]) : [],
+  };
 }
 
 // ─── Phase 3: Parse eligibility results ─────────────────────────────────────────

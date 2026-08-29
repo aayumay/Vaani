@@ -12,33 +12,42 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   FlatList,
+  Keyboard,
   Pressable,
   SafeAreaView,
   StyleSheet,
   Text,
+  TextInput,
   View,
   ScrollView,
 } from 'react-native';
 import { router } from 'expo-router';
 import { colors, shadow, spacing } from '../src/theme';
 import {
+  addMessage,
   clearConversation,
   getMessages,
+  getSession,
   subscribe,
 } from '../src/features/conversation/conversationStore';
 import { createTextToSpeechService } from '../src/services/voice/textToSpeech/TextToSpeechService';
 import { languageService } from '../src/services/language/LanguageService';
 import { demoJourneyService } from '../src/services/demo/DemoJourneyService';
-import { SectionHeader } from '../src/components/ui';
-import type { ConversationMessage, SourceCard } from '../src/types';
+import { conversationService } from '../src/services/api/conversationService';
+import { userContextService } from '../src/services/context/UserContextService';
+import type { AIRequest, ConversationMessage, LanguageCode, SourceCard } from '../src/types';
 
 const tts = createTextToSpeechService();
 
 export default function Chat() {
   const [messages, setMessages] = useState<ConversationMessage[]>(() => getMessages());
+  const [draft, setDraft] = useState('');
+  const [sending, setSending] = useState(false);
   const listRef = useRef<FlatList<ConversationMessage>>(null);
+  const inputRef = useRef<TextInput>(null);
 
   useEffect(() => {
     const unsub = subscribe((msgs) => {
@@ -70,9 +79,50 @@ export default function Chat() {
     );
   }, []);
 
-  if (messages.length === 0) {
-    return <EmptyConversation />;
-  }
+  const handleSend = useCallback(async () => {
+    const text = draft.trim();
+    if (!text || sending) return;
+    setDraft('');
+    Keyboard.dismiss();
+    addMessage({ text, author: 'user', kind: 'text' });
+    setMessages(getMessages());
+    setSending(true);
+    try {
+      const ctx = userContextService.getUserContext();
+      const lang = (ctx.preference?.preferredLanguage || 'hi') as LanguageCode;
+      const req: AIRequest = {
+        message: text,
+        language: lang,
+        context: ctx.location?.state ? { location: ctx.location.state } : undefined,
+        userId: ctx.userId,
+        conversationId: getSession().id,
+        // Pass recent history so the server can reason about follow-ups like
+        // "ab kya karna hai?" instead of starting from scratch.
+        history: getMessages()
+          .slice(-10)
+          .map((m) => ({ role: m.author as 'user' | 'vaani', text: m.text })),
+      };
+      const result = await conversationService.sendMessage(req);
+      addMessage({
+        text: result.response.message,
+        author: 'vaani',
+        kind: 'text',
+        language: result.response.language,
+        intent: result.response.intent,
+      });
+      setMessages(getMessages());
+    } catch {
+      addMessage({
+        text: 'Sorry, I had trouble responding. Please try again.',
+        author: 'vaani',
+        kind: 'text',
+        language: 'en',
+      });
+      setMessages(getMessages());
+    } finally {
+      setSending(false);
+    }
+  }, [draft, sending]);
 
   return (
     <SafeAreaView style={styles.safe}>
@@ -105,8 +155,12 @@ export default function Chat() {
         ref={listRef}
         data={messages}
         keyExtractor={(item) => item.id}
-        contentContainerStyle={styles.list}
+        contentContainerStyle={[
+          styles.list,
+          messages.length === 0 && styles.listEmpty,
+        ]}
         onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: false })}
+        ListEmptyComponent={<EmptyChat onPrompt={(p) => { setDraft(p); setTimeout(() => inputRef.current?.focus(), 50); }} />}
         renderItem={({ item }) =>
           item.author === 'user' ? (
             <UserBubble message={item} />
@@ -115,6 +169,34 @@ export default function Chat() {
           )
         }
       />
+
+      {/* Composer */}
+      <View style={styles.composer}>
+        <TextInput
+          ref={inputRef}
+          style={styles.composerInput}
+          placeholder="Type your message…"
+          placeholderTextColor={colors.muted}
+          value={draft}
+          onChangeText={setDraft}
+          onSubmitEditing={handleSend}
+          returnKeyType="send"
+          editable={!sending}
+          accessibilityLabel="Type a message to Vaani"
+        />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Send message"
+          accessibilityState={{ disabled: !draft.trim() || sending }}
+          onPress={handleSend}
+          disabled={!draft.trim() || sending}
+          style={[styles.sendBtn, (!draft.trim() || sending) && styles.sendBtnDisabled]}
+        >
+          {sending
+            ? <ActivityIndicator size="small" color={colors.white} />
+            : <Text style={styles.sendBtnText}>↑</Text>}
+        </Pressable>
+      </View>
     </SafeAreaView>
   );
 }
@@ -161,6 +243,11 @@ function VaaniBubble({
         {message.isGrounded && (
           <View style={styles.groundedBadge}>
             <Text style={styles.groundedText}>● Sourced</Text>
+          </View>
+        )}
+        {message.validation?.wasRewritten && (
+          <View style={styles.refinedBadge}>
+            <Text style={styles.refinedText}>✓ Refined</Text>
           </View>
         )}
         {detection.isMixed && (
@@ -402,6 +489,39 @@ function SourceCardView({ source }: { source: SourceCard }) {
 
 // ─── Empty / demo state ───────────────────────────────────────────────────────
 
+/**
+ * Empty chat placeholder shown inside the chat screen when there are
+ * no messages yet. Provides a few starter prompts the user can tap.
+ */
+function EmptyChat({ onPrompt }: { onPrompt: (prompt: string) => void }) {
+  return (
+    <View style={styles.emptyChat}>
+      <Text style={styles.emptyChatTitle}>Say hello to Vaani</Text>
+      <Text style={styles.emptyChatSub}>
+        Type a question below or tap one to get started.
+      </Text>
+      <View style={styles.emptyPrompts}>
+        {[
+          'mera naam Aayush hai',
+          'scholarship ke liye check karo',
+          'Gujarat ki scholarship dikhao',
+          'mari eligibility check karo',
+        ].map((p) => (
+          <Pressable
+            key={p}
+            style={styles.emptyPrompt}
+            onPress={() => onPrompt(p)}
+            accessibilityRole="button"
+            accessibilityLabel={`Send: ${p}`}
+          >
+            <Text style={styles.emptyPromptText}>{p}</Text>
+          </Pressable>
+        ))}
+      </View>
+    </View>
+  );
+}
+
 function EmptyConversation() {
   return (
     <SafeAreaView style={styles.safe}>
@@ -500,7 +620,16 @@ const styles = StyleSheet.create({
   },
   clearBtnText: { color: colors.muted, fontSize: 13, fontWeight: '600' },
   list: { padding: spacing.lg, paddingBottom: spacing.xxl },
+  listEmpty: { flexGrow: 1, justifyContent: 'center' },
   emptyContent: { padding: spacing.lg },
+
+  // Empty chat (in-list)
+  emptyChat: { padding: spacing.lg, alignItems: 'center' },
+  emptyChatTitle: { fontSize: 20, fontWeight: '700', color: colors.ink, marginBottom: spacing.sm },
+  emptyChatSub: { color: colors.muted, fontSize: 14, textAlign: 'center', marginBottom: spacing.lg },
+  emptyPrompts: { width: '100%', gap: spacing.sm },
+  emptyPrompt: { backgroundColor: colors.white, borderRadius: 14, paddingHorizontal: spacing.md, paddingVertical: 12, ...shadow },
+  emptyPromptText: { color: colors.ink, fontSize: 14 },
 
   // User Bubble
   userRow: { alignItems: 'flex-end', marginBottom: spacing.md },
@@ -533,6 +662,13 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
   },
   mixedText: { color: '#E65100', fontSize: 10, fontWeight: '600' },
+  refinedBadge: {
+    backgroundColor: '#E0F2F1',
+    borderRadius: 8,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
+  refinedText: { color: '#00695C', fontSize: 10, fontWeight: '700' },
   vaaniText: { color: colors.ink, fontSize: 16, lineHeight: 24 },
   intentTag: { color: colors.muted, fontSize: 11, marginTop: 6, fontStyle: 'italic' },
 
@@ -628,6 +764,38 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.xs,
   },
   speakBtnText: { color: colors.forest, fontSize: 12, fontWeight: '700' },
+
+  // Composer
+  composer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: colors.white,
+    borderTopWidth: 1,
+    borderTopColor: colors.line,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    gap: spacing.sm,
+  },
+  composerInput: {
+    flex: 1,
+    backgroundColor: colors.paper,
+    borderRadius: 20,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 10,
+    fontSize: 15,
+    color: colors.ink,
+    minHeight: 40,
+  },
+  sendBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: colors.forest,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sendBtnDisabled: { backgroundColor: colors.muted, opacity: 0.6 },
+  sendBtnText: { color: colors.white, fontSize: 20, fontWeight: '800', lineHeight: 22 },
 
   disclaimer: { marginTop: spacing.xl, alignItems: 'center' },
   disclaimerText: { color: colors.muted, fontSize: 13, textAlign: 'center' },

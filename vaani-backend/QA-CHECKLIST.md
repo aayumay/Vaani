@@ -32,6 +32,52 @@ deployment. "Passed" means the check was actually run and verified.
 - [x] Eligibility re-evaluation endpoint no longer returns fabricated scores
 - [x] Duplicate/invalid `profiles` key removed from docker-compose.yml
 
+## Phase 23 Final Productization
+
+### Validation Commands Run
+
+| Check | Command | Result |
+|-------|---------|--------|
+| Backend TypeScript | `cd vaani-backend && npx tsc --noEmit` | Passed |
+| Mobile TypeScript | `npx tsc --noEmit` | Passed |
+| Backend Jest (full) | `cd vaani-backend && npx jest --silent --forceExit` | 257 passed |
+| Backend Security Suite | `npx jest --silent --forceExit src/__tests__/security*.test.ts src/__tests__/DemoSecurity.test.ts src/__tests__/privacyAudit.test.ts src/__tests__/productionConfig.test.ts` | 81 passed |
+| Expo Web Export | `npx expo export --platform web` | "Exported: dist" (1.4MB) |
+| Docker Compose Config | `docker compose config --quiet` | Passed |
+| Live Manual Demo (A-F) | 6 curl scenarios | All passed |
+
+### UX Improvements (Phase 23)
+- [x] Home screen now has hero greeting, text-input composer, voice mic,
+  capability card on first load, recent-messages preview, suggested
+  prompts, and connection footer
+- [x] Chat screen has text-input composer, EmptyChat placeholder with
+  starter prompts, stable conversationId
+- [x] `/apply/[id]` route added (was missing — NextBestActionService
+  could navigate to a dead route before)
+- [x] MockAIProvider handles "ab kya karna hai?" follow-ups using
+  session-stored eligibility results
+- [x] Accessibility: accessibilityRole / accessibilityLabel / Hint on
+  composer, prompts, action chips, scheme/source cards, eligibility card,
+  progress bar; accessibilityLiveRegion on processing banner
+
+### Functional Improvements (Phase 23)
+- [x] Conversation route persists `lastRecommendedSchemes` and
+  `lastEligibilityResults` per session so follow-up turns reuse context
+  instead of starting from scratch
+- [x] Mobile chat + home composers send `history` (last 10 turns) so the
+  server can reason about follow-ups like "ab kya karna hai?"
+- [x] Multilingual mock branch detects "ab kya karna hai?" / "what next"
+  / "आगे क्या" / "હવે શું" / "अब क्या" and returns a context-aware
+  next step
+
+### No Regressions
+- [x] No architecture rewrite — only additive UX, new mock branches, and
+  session-memory widening
+- [x] All 16 backend test suites still pass (257/257)
+- [x] All 5 security suites still pass (81/81)
+- [x] No existing security controls weakened
+- [x] /health still honestly reports `ai: mock` when no key is present
+
 ## Remaining External Blockers
 
 - [ ] Docker image build — Docker daemon not running in this environment
