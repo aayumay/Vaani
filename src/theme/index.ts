@@ -1,11 +1,11 @@
 import { Platform } from 'react-native';
 
 /**
- * Vaani Theme — Phase 24 UI refinement
+ * Vaani Theme — Phase 24 UI refinement.
  *
- * The base color/spacing/shadow tokens are unchanged from previous phases
- * so existing screens keep working. We add several new named scales
- * (typography, radii, semantic colors) for new shared components.
+ * The original forest/sage/coral palette is preserved for status,
+ * badges, and any pre-existing UI. The new "lavender" scale is the
+ * visual identity of the AI Voice Companion concept.
  */
 
 export const colors = {
@@ -20,6 +20,30 @@ export const colors = {
   coral: '#E7795A',
   gold: '#C69B4B',
   error: '#B94A48',
+};
+
+/**
+ * Lavender / purple accent system.
+ * Used by the new AI Voice Companion surfaces (Home hero, Voice screen,
+ * Chat user bubbles, FAB).
+ */
+export const lavender = {
+  // Primary purple — main accent
+  50: '#F4F1FB',
+  100: '#E9E2F7',
+  200: '#D7C8F0',
+  300: '#BFA5E5',
+  400: '#A581D6',
+  500: '#8B62C4',
+  600: '#7A4FB6',
+  700: '#65419A',
+  // Surface treatments
+  soft: '#F4F1FB',
+  surface: '#FBF9FD',
+  // Used for avatar circles & accents
+  accent: '#7A4FB6',
+  accentDark: '#5B3A8C',
+  accentSoft: '#E9E2F7',
 };
 
 /**
@@ -38,8 +62,15 @@ export const semantic = {
   border: colors.line,
   borderStrong: '#D6DCD2',
 
-  accent: colors.forest,
-  accentSoft: colors.sage,
+  /**
+   * Accent switched from forest to lavender for the AI Voice
+   * Companion look. Status semantics (success/warning/info/danger)
+   * are unchanged.
+   */
+  accent: lavender.accent,
+  accentSoft: lavender.accentSoft,
+  accentDark: lavender.accentDark,
+
   warning: colors.coral,
   warningSoft: '#FDE7DF',
   success: '#1F7A4D',
@@ -70,6 +101,15 @@ export const shadowSubtle = Platform.select({
   default: {},
 }) as object;
 
+/**
+ * Lavender-tinted shadow used on the voice orb and FAB.
+ */
+export const shadowAccent = Platform.select({
+  ios: { shadowColor: lavender.accentDark, shadowOpacity: 0.35, shadowRadius: 22, shadowOffset: { width: 0, height: 10 } },
+  android: { elevation: 10 },
+  default: {},
+}) as object;
+
 export const spacing = { xs: 6, sm: 10, md: 16, lg: 24, xl: 32, xxl: 48 };
 
 /**
@@ -78,6 +118,7 @@ export const spacing = { xs: 6, sm: 10, md: 16, lg: 24, xl: 32, xxl: 48 };
  */
 export const radii = {
   pill: 999,
+  xl: 28,
   lg: 20,
   md: 16,
   sm: 12,

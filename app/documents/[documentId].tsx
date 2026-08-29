@@ -24,7 +24,7 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { useLocalSearchParams, useRouter, Stack } from 'expo-router';
-import { colors, spacing } from '../../src/theme';
+import { colors, lavender, spacing } from '../../src/theme';
 import { VaaniButton } from '../../src/components/ui';
 import { documentStore, type DocumentRecord, type DocumentExtraction, type ExtractedField } from '../../src/features/documents';
 import { userContextService } from '../../src/services/context/UserContextService';
@@ -557,7 +557,7 @@ const styles = StyleSheet.create({
   content: { padding: spacing.lg, paddingBottom: spacing.xxl },
   
   header: { marginBottom: spacing.lg },
-  eyebrow: { color: colors.coral, fontSize: 11, fontWeight: '800', letterSpacing: 1.5 },
+  eyebrow: { color: lavender.accent, fontSize: 11, fontWeight: '800', letterSpacing: 1.5 },
   title: { fontSize: 24, fontWeight: '700', color: colors.ink, marginTop: 7 },
   subtitle: { fontSize: 14, color: colors.muted, marginTop: 8 },
   

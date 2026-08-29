@@ -8,7 +8,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import { colors, spacing } from '../src/theme';
+import { colors, lavender, spacing } from '../src/theme';
 import { SectionHeader, StatusBadge, styles as ui } from '../src/components/ui';
 import { userContextService } from '../src/services/context/UserContextService';
 import { clearConversation } from '../src/features/conversation/conversationStore';
@@ -184,9 +184,9 @@ function Row({ label, value }: { label: string; value: string }) {
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.paper },
   content: { padding: spacing.lg, paddingBottom: spacing.xxl },
-  eyebrow: { color: colors.coral, fontSize: 11, fontWeight: '800', letterSpacing: 1.5 },
+  eyebrow: { color: lavender.accent, fontSize: 11, fontWeight: '800', letterSpacing: 1.5 },
   profile: { flexDirection: 'row', alignItems: 'center', gap: 14, marginTop: 16, marginBottom: spacing.xl },
-  avatar: { width: 58, height: 58, borderRadius: 29, backgroundColor: colors.coral, alignItems: 'center', justifyContent: 'center' },
+  avatar: { width: 58, height: 58, borderRadius: 29, backgroundColor: lavender.accent, alignItems: 'center', justifyContent: 'center' },
   avatarText: { color: colors.white, fontSize: 22, fontWeight: '800' },
   name: { color: colors.ink, fontSize: 22, fontWeight: '700' },
   muted: { color: colors.muted, fontSize: 13, lineHeight: 19 },
@@ -197,9 +197,9 @@ const styles = StyleSheet.create({
   noteText: { color: colors.gold, fontSize: 11, fontStyle: 'italic' },
   langRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 12, gap: 12, borderBottomWidth: 1, borderBottomColor: colors.line },
   langDot: { width: 18, height: 18, borderRadius: 9, borderWidth: 2, borderColor: colors.line },
-  langDotActive: { borderColor: colors.forest, backgroundColor: colors.forest },
+  langDotActive: { borderColor: lavender.accent, backgroundColor: lavender.accent },
   langLabel: { color: colors.muted, fontSize: 15 },
-  langLabelActive: { color: colors.forest, fontWeight: '700' },
+  langLabelActive: { color: lavender.accent, fontWeight: '700' },
   doc: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 8 },
   docTitle: { color: colors.ink, fontSize: 15, fontWeight: '700', marginBottom: 3 },
   memoryRow: { flexDirection: 'row', alignItems: 'center', paddingBottom: 12 },

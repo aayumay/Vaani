@@ -6,9 +6,9 @@
  */
 
 import React, { useState, useEffect, useCallback } from 'react';
-import { SafeAreaView, ScrollView, StyleSheet, Text, View, RefreshControl, ActivityIndicator } from 'react-native';
+import { SafeAreaView, ScrollView, StyleSheet, Text, View, RefreshControl } from 'react-native';
 import { router } from 'expo-router';
-import { colors, spacing, shadow } from '../src/theme';
+import { colors, spacing } from '../src/theme';
 import { SectionHeader, DataStatePill, EmptyState, Loading, ScreenHeader, styles as ui } from '../src/components/ui';
 import { EligibilityCard } from '../src/components/EligibilityCard';
 import { NetworkBanner } from '../src/features/voice/components/NetworkBanner';
@@ -220,21 +220,9 @@ export default function Discover() {
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.paper },
   content: { padding: spacing.lg, paddingBottom: spacing.xxl },
-  
-  // Data State
-  dataState: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 12, marginBottom: spacing.md },
-  dataStateDot: { width: 6, height: 6, borderRadius: 3 },
-  dataStateText: { fontSize: 11, fontWeight: '800', letterSpacing: 0.5 },
-  dataStateNote: { fontSize: 11, color: colors.muted },
-  
-  eyebrow: { color: colors.coral, fontSize: 11, fontWeight: '800', letterSpacing: 1.5 },
-  title: { color: colors.ink, fontSize: 30, fontWeight: '700', marginTop: 7 },
-  subtitle: { color: colors.muted, fontSize: 14, lineHeight: 20, marginTop: 8, marginBottom: spacing.lg },
   filter: { flexDirection: 'row', gap: 8, marginBottom: spacing.xl },
   filterActive: { backgroundColor: colors.forest, color: colors.white, borderRadius: 18, paddingHorizontal: 15, paddingVertical: 9, fontSize: 13, fontWeight: '700' },
   filterText: { color: colors.muted, backgroundColor: colors.white, borderRadius: 18, paddingHorizontal: 15, paddingVertical: 9, fontSize: 13 },
-  loadingContainer: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', padding: spacing.xl, gap: spacing.sm },
-  loadingText: { color: colors.muted, fontSize: 14 },
   sourceNotice: {
     backgroundColor: '#FEF3C7',
     borderRadius: 12,

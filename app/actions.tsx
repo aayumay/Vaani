@@ -7,7 +7,7 @@
 import React, { useState, useEffect } from 'react';
 import { SafeAreaView, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
-import { colors, spacing } from '../src/theme';
+import { colors, lavender, spacing } from '../src/theme';
 import { SectionHeader, VaaniButton, styles as ui } from '../src/components/ui';
 import { ApplicationCard } from '../src/components/ApplicationCard';
 import { DocumentCard } from '../src/components/DocumentCard';
@@ -189,7 +189,7 @@ export default function Actions() {
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.paper },
   content: { padding: spacing.lg, paddingBottom: spacing.xxl },
-  eyebrow: { color: colors.coral, fontSize: 11, fontWeight: '800', letterSpacing: 1.5 },
+  eyebrow: { color: lavender.accent, fontSize: 11, fontWeight: '800', letterSpacing: 1.5 },
   title: { color: colors.ink, fontSize: 30, fontWeight: '700', marginTop: 7 },
   subtitle: { color: colors.muted, fontSize: 14, lineHeight: 20, marginTop: 8, marginBottom: spacing.xl },
   emptyState: {

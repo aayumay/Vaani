@@ -25,7 +25,7 @@ import {
   ScrollView,
 } from 'react-native';
 import { router } from 'expo-router';
-import { colors, shadow, spacing } from '../src/theme';
+import { colors, fontSize, fontWeight, lavender, lineHeight, shadow, spacing } from '../src/theme';
 import {
   addMessage,
   clearConversation,
@@ -130,8 +130,8 @@ export default function Chat() {
       <View style={styles.header}>
         <View style={styles.headerRow}>
           <View>
-            <Text style={styles.eyebrow}>CONVERSATION</Text>
-            <Text style={styles.title}>With Vaani</Text>
+            <Text style={styles.eyebrow}>TRANSLATE BY TEXT</Text>
+            <Text style={styles.title}>Type · Translate</Text>
           </View>
           <Pressable
             onPress={handleClear}
@@ -496,16 +496,16 @@ function SourceCardView({ source }: { source: SourceCard }) {
 function EmptyChat({ onPrompt }: { onPrompt: (prompt: string) => void }) {
   return (
     <View style={styles.emptyChat}>
-      <Text style={styles.emptyChatTitle}>Say hello to Vaani</Text>
+      <Text style={styles.emptyChatTitle}>Translate by text</Text>
       <Text style={styles.emptyChatSub}>
-        Type a question below or tap one to get started.
+        Type a sentence, then ask Vaani to convert it — or use the mic for voice.
       </Text>
       <View style={styles.emptyPrompts}>
         {[
-          'mera naam Aayush hai',
-          'scholarship ke liye check karo',
-          'Gujarat ki scholarship dikhao',
-          'mari eligibility check karo',
+          'mujhe station jaana hai',
+          'mujhe kal bank jaana hai',
+          'najdiki hospital kahan hai',
+          'where is the nearest hospital',
         ].map((p) => (
           <Pressable
             key={p}
@@ -607,7 +607,7 @@ const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.paper },
   header: { padding: spacing.lg, paddingBottom: spacing.sm },
   headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
-  eyebrow: { color: colors.coral, fontSize: 11, fontWeight: '800', letterSpacing: 1.5 },
+  eyebrow: { color: lavender.accent, fontSize: 11, fontWeight: '800', letterSpacing: 1.5 },
   title: { color: colors.ink, fontSize: 30, fontWeight: '700', marginTop: 7 },
   langIndicator: { marginTop: spacing.xs },
   langText: { color: colors.forest, fontSize: 12, fontWeight: '600' },
@@ -634,42 +634,42 @@ const styles = StyleSheet.create({
   // User Bubble
   userRow: { alignItems: 'flex-end', marginBottom: spacing.md },
   userBubble: {
-    backgroundColor: colors.forest,
+    backgroundColor: lavender.accent,
     borderRadius: 20,
     borderBottomRightRadius: 5,
     padding: 16,
     maxWidth: '82%',
   },
-  userText: { color: colors.white, fontSize: 15 },
+  userText: { color: colors.white, fontSize: fontSize.lg, lineHeight: lineHeight.lg },
   mixedIndicator: { color: '#FFB74D', fontSize: 11, marginTop: 4 },
   lowConfidence: { color: '#FFCB9A', fontSize: 11, marginTop: 4, fontStyle: 'italic' },
 
   // Vaani Bubble
   vaaniRow: { maxWidth: '94%', marginBottom: spacing.lg },
   vaaniHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 6 },
-  vaaniLabel: { color: colors.forest, fontSize: 11, fontWeight: '800', letterSpacing: 1.2 },
+  vaaniLabel: { color: lavender.accent, fontSize: 11, fontWeight: fontWeight.extrabold, letterSpacing: 1.2 },
   groundedBadge: {
-    backgroundColor: colors.sage,
+    backgroundColor: lavender.soft,
     borderRadius: 8,
     paddingHorizontal: 6,
     paddingVertical: 2,
   },
-  groundedText: { color: colors.forest, fontSize: 10, fontWeight: '700' },
+  groundedText: { color: lavender.accent, fontSize: 10, fontWeight: fontWeight.bold },
   mixedBadge: {
     backgroundColor: '#FFF3E0',
     borderRadius: 8,
     paddingHorizontal: 6,
     paddingVertical: 2,
   },
-  mixedText: { color: '#E65100', fontSize: 10, fontWeight: '600' },
+  mixedText: { color: '#E65100', fontSize: 10, fontWeight: fontWeight.semibold },
   refinedBadge: {
     backgroundColor: '#E0F2F1',
     borderRadius: 8,
     paddingHorizontal: 6,
     paddingVertical: 2,
   },
-  refinedText: { color: '#00695C', fontSize: 10, fontWeight: '700' },
-  vaaniText: { color: colors.ink, fontSize: 16, lineHeight: 24 },
+  refinedText: { color: '#00695C', fontSize: 10, fontWeight: fontWeight.bold },
+  vaaniText: { color: colors.ink, fontSize: fontSize.lg, lineHeight: lineHeight.lg },
   intentTag: { color: colors.muted, fontSize: 11, marginTop: 6, fontStyle: 'italic' },
 
   // Eligibility Card
@@ -706,13 +706,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: colors.forest,
+    backgroundColor: lavender.accent,
     borderRadius: 12,
     paddingHorizontal: 14,
     paddingVertical: 10,
     marginBottom: spacing.xs,
   },
-  actionChipText: { color: colors.white, fontSize: 13, fontWeight: '600' },
+  actionChipText: { color: colors.white, fontSize: 13, fontWeight: fontWeight.semibold },
   actionArrow: { color: colors.white, fontSize: 14 },
 
   // Sources
@@ -731,7 +731,7 @@ const styles = StyleSheet.create({
     padding: 12,
     marginBottom: spacing.xs,
     borderLeftWidth: 3,
-    borderLeftColor: colors.forest,
+    borderLeftColor: lavender.accent,
     ...shadow,
   },
   sourceCardDemo: {
@@ -758,12 +758,12 @@ const styles = StyleSheet.create({
   speakBtn: {
     alignSelf: 'flex-start',
     marginTop: spacing.sm,
-    backgroundColor: colors.sage,
+    backgroundColor: lavender.soft,
     borderRadius: 12,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.xs,
   },
-  speakBtnText: { color: colors.forest, fontSize: 12, fontWeight: '700' },
+  speakBtnText: { color: lavender.accent, fontSize: 12, fontWeight: fontWeight.bold },
 
   // Composer
   composer: {
@@ -782,7 +782,7 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     paddingHorizontal: spacing.md,
     paddingVertical: 10,
-    fontSize: 15,
+    fontSize: fontSize.lg,
     color: colors.ink,
     minHeight: 40,
   },
@@ -790,12 +790,12 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: colors.forest,
+    backgroundColor: lavender.accent,
     alignItems: 'center',
     justifyContent: 'center',
   },
   sendBtnDisabled: { backgroundColor: colors.muted, opacity: 0.6 },
-  sendBtnText: { color: colors.white, fontSize: 20, fontWeight: '800', lineHeight: 22 },
+  sendBtnText: { color: colors.white, fontSize: 20, fontWeight: fontWeight.extrabold, lineHeight: 22 },
 
   disclaimer: { marginTop: spacing.xl, alignItems: 'center' },
   disclaimerText: { color: colors.muted, fontSize: 13, textAlign: 'center' },

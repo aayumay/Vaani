@@ -22,7 +22,7 @@ import {
   View,
 } from 'react-native';
 import { useLocalSearchParams, useRouter, Stack } from 'expo-router';
-import { colors, spacing } from '../../src/theme';
+import { colors, lavender, spacing } from '../../src/theme';
 import { SectionHeader, StatusBadge, VaaniButton, styles as ui } from '../../src/components/ui';
 import { applicationStore, type ApplicationDraft } from '../../src/features/applications';
 import { documentStore, type DocumentRecord } from '../../src/features/documents';
@@ -207,7 +207,7 @@ const styles = StyleSheet.create({
   emptyText: { color: colors.muted, fontSize: 14, textAlign: 'center', lineHeight: 20 },
 
   header: { marginBottom: spacing.lg },
-  eyebrow: { color: colors.coral, fontSize: 11, fontWeight: '800', letterSpacing: 1.5 },
+  eyebrow: { color: lavender.accent, fontSize: 11, fontWeight: '800', letterSpacing: 1.5 },
   title: { fontSize: 22, fontWeight: '700', color: colors.ink, marginTop: 6 },
   subtitle: { fontSize: 14, color: colors.muted, marginTop: 6, lineHeight: 20 },
 
