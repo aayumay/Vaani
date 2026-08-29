@@ -30,7 +30,7 @@ import {
   ActivityIndicator,
   Keyboard,
 } from 'react-native';
-import { SectionHeader, StatusBadge, styles as ui } from '../src/components/ui';
+import { SectionHeader, StatusBadge, DataStatePill, styles as ui } from '../src/components/ui';
 import { NetworkBanner } from '../src/features/voice/components/NetworkBanner';
 import { VoicePanel } from '../src/features/voice/components/VoicePanel';
 import { useVoice } from '../src/features/voice/hooks/useVoice';
@@ -263,21 +263,10 @@ export default function Home() {
           </View>
 
           {/* Live / Demo / Cached pill */}
-          <View
-            style={[styles.dataState, { backgroundColor: dataStateInfo.bgColor }]}
-            accessibilityLabel={`Data state: ${dataStateInfo.label}`}
-          >
-            <View style={[styles.dataStateDot, { backgroundColor: dataStateInfo.color }]} />
-            <Text style={[styles.dataStateText, { color: dataStateInfo.color }]}>
-              {dataStateInfo.label}
-            </Text>
-            {dataState === 'demo' && (
-              <Text style={styles.dataStateNote}>· Example data only</Text>
-            )}
-            {dataState === 'cached' && (
-              <Text style={styles.dataStateNote}>· May be outdated</Text>
-            )}
-          </View>
+          <DataStatePill
+            state={dataState}
+            note={dataState === 'demo' ? 'Example data only' : dataState === 'cached' ? 'May be outdated' : undefined}
+          />
         </View>
 
         {/* ── Primary CTA: text input + voice ─────────────────────────────── */}
@@ -488,12 +477,6 @@ const styles = StyleSheet.create({
   heroSub: { color: colors.muted, fontSize: 14, marginTop: 6, lineHeight: 20 },
   avatar: { width: 48, height: 48, borderRadius: 24, backgroundColor: colors.forest, alignItems: 'center', justifyContent: 'center' },
   avatarText: { color: colors.white, fontSize: 18, fontWeight: '800' },
-
-  // Data state pill
-  dataState: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 12, marginTop: spacing.md, alignSelf: 'flex-start' },
-  dataStateDot: { width: 6, height: 6, borderRadius: 3, marginRight: 6 },
-  dataStateText: { fontSize: 11, fontWeight: '800', letterSpacing: 0.5 },
-  dataStateNote: { fontSize: 11, color: colors.muted, marginLeft: 4 },
 
   // Composer
   composerWrap: { marginTop: spacing.lg, marginBottom: spacing.sm },

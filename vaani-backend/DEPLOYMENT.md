@@ -1,6 +1,15 @@
 # Vaani Backend Deployment Guide
 
-This document describes the production deployment architecture and procedures for the Vaani backend service.
+This document describes the production deployment architecture and procedures
+for the Vaani backend service running as a native Node.js process. The
+project no longer ships Docker, Docker Compose, or Kubernetes manifests;
+production is done by running the built Node.js service directly on a
+Linux server (or any host with Node.js 18+), backed by a real PostgreSQL
+instance.
+
+> **Looking to run Vaani on your own Windows laptop? See
+> [`WINDOWS_SETUP.md`](./WINDOWS_SETUP.md) for the native-Windows local
+> workflow.** This `DEPLOYMENT.md` is the production guide.
 
 ## Architecture Overview
 
@@ -30,8 +39,8 @@ This document describes the production deployment architecture and procedures fo
 └────────┬────────────────────────────────────────────┘
          │
     ┌────┴────┬─────────────┐
-    │          │             │
-    ▼          ▼             ▼
+    │         │             │
+    ▼         ▼             ▼
 ┌────────┐ ┌────────┐ ┌────────────────────┐
 │Postgres│ │ pgvector│ │ Object Storage     │
 │        │ │         │ │ (S3/Local)         │
@@ -43,7 +52,7 @@ This document describes the production deployment architecture and procedures fo
 ### Infrastructure Requirements
 
 1. **Database Server**
-   - PostgreSQL 15+ with pgvector extension
+   - PostgreSQL 15+ with the pgvector extension
    - Minimum 2GB RAM
    - 20GB+ storage
    - Automated backups
@@ -55,7 +64,7 @@ This document describes the production deployment architecture and procedures fo
 3. **Runtime**
    - Node.js 18+
    - npm 9+
-   - Linux (Ubuntu 20.04+ recommended)
+   - A Linux server (Ubuntu 20.04+ recommended) or any host with Node.js
 
 ## Environment Configuration
 
@@ -103,16 +112,6 @@ sudo apt install postgresql postgresql-contrib
 
 # Enable pgvector
 sudo apt install postgresql-15-pgvector
-
-# Or via Docker
-docker run -d \
-  --name vaani-postgres \
-  -e POSTGRES_DB=vaani \
-  -e POSTGRES_USER=postgres \
-  -e POSTGRES_PASSWORD=secure-password \
-  -p 5432:5432 \
-  -v pgdata:/var/lib/postgresql/data \
-  pgvector/pgvector:pg15
 ```
 
 #### Create Database
@@ -138,7 +137,7 @@ GRANT ALL ON SCHEMA public TO vaani_app;
 
 ## Deployment Steps
 
-### Option 1: Direct Deployment
+### Direct Deployment
 
 ```bash
 # Build
@@ -153,47 +152,6 @@ pm2 start dist/index.js --name vaani-backend
 pm2 save
 pm2 startup
 ```
-
-### Option 2: Docker Deployment
-
-Create `Dockerfile`:
-
-```dockerfile
-FROM node:18-alpine
-
-WORKDIR /app
-COPY package*.json ./
-RUN npm ci --include=dev
-COPY . .
-RUN npm run build
-
-FROM node:18-alpine
-WORKDIR /app
-COPY --from=0 /app/dist ./dist
-COPY --from=0 /app/node_modules ./node_modules
-COPY --from=0 /app/package*.json ./
-
-EXPOSE 3001
-CMD ["node", "dist/index.js"]
-```
-
-Build and run:
-
-```bash
-docker build -t vaani-backend:latest .
-docker run -d \
-  --name vaani-backend \
-  -p 3001:3001 \
-  -e NODE_ENV=production \
-  -e DB_HOST=your-db-host \
-  -e DB_PASSWORD=your-password \
-  -e JWT_SECRET=your-secret \
-  vaani-backend:latest
-```
-
-### Option 3: Kubernetes Deployment
-
-See `k8s/` directory for Kubernetes manifests.
 
 ## Database Migrations
 
@@ -220,6 +178,7 @@ curl http://localhost:3001/health
 ```
 
 Response:
+
 ```json
 {
   "status": "healthy",
@@ -237,6 +196,7 @@ curl http://localhost:3001/ready
 ```
 
 Response:
+
 ```json
 {
   "status": "ready",

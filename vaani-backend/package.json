@@ -5,9 +5,12 @@
   "main": "dist/index.js",
   "scripts": {
     "dev": "ts-node src/index.ts",
+    "dev:check": "tsc --noEmit",
     "build": "tsc",
     "start": "node dist/index.js",
-    "test": "jest"
+    "test": "jest",
+    "test:ci": "jest --silent --forceExit",
+    "health": "node -e \"require('http').get('http://localhost:'+ (process.env.PORT||3001) +'/health', r => { let d=''; r.on('data', c => d+=c); r.on('end', () => { console.log('HTTP', r.statusCode); console.log(d); }); }).on('error', e => { console.error('Backend not reachable:', e.message); process.exit(1); });\""
   },
   "dependencies": {
     "@google/generative-ai": "^0.21.0",

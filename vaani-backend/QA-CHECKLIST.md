@@ -10,7 +10,6 @@ deployment. "Passed" means the check was actually run and verified.
 | Backend TypeScript | `cd vaani-backend && npx tsc --noEmit` | Passed |
 | Mobile TypeScript | `npx tsc --noEmit` | Passed |
 | Backend Jest suite | `cd vaani-backend && npx jest --silent` | 198 passed |
-| Docker Compose config | `docker compose config --quiet` | Passed |
 | Demo boot | `NODE_ENV=development npm run dev` | Boots cleanly |
 | Demo diagnostic | `GET /api/v1/demo/diagnostic` | `readyForDemo: true` |
 
@@ -30,7 +29,6 @@ deployment. "Passed" means the check was actually run and verified.
 - [x] Frontend token refresh reads the correct backend response shape
 - [x] Frontend retries the original request once after a successful refresh
 - [x] Eligibility re-evaluation endpoint no longer returns fabricated scores
-- [x] Duplicate/invalid `profiles` key removed from docker-compose.yml
 
 ## Phase 23 Final Productization
 
@@ -43,7 +41,6 @@ deployment. "Passed" means the check was actually run and verified.
 | Backend Jest (full) | `cd vaani-backend && npx jest --silent --forceExit` | 257 passed |
 | Backend Security Suite | `npx jest --silent --forceExit src/__tests__/security*.test.ts src/__tests__/DemoSecurity.test.ts src/__tests__/privacyAudit.test.ts src/__tests__/productionConfig.test.ts` | 81 passed |
 | Expo Web Export | `npx expo export --platform web` | "Exported: dist" (1.4MB) |
-| Docker Compose Config | `docker compose config --quiet` | Passed |
 | Live Manual Demo (A-F) | 6 curl scenarios | All passed |
 
 ### UX Improvements (Phase 23)
@@ -80,8 +77,7 @@ deployment. "Passed" means the check was actually run and verified.
 
 ## Remaining External Blockers
 
-- [ ] Docker image build — Docker daemon not running in this environment
 - [ ] Real Gemini AI/OCR — requires `GEMINI_API_KEY`
-- [ ] PostgreSQL/pgvector — requires external database
-- [ ] S3/MinIO — requires external object storage
+- [ ] PostgreSQL/pgvector — requires a PostgreSQL install (optional; in-memory fallback is the default)
+- [ ] S3-compatible object storage — required only if `STORAGE_PROVIDER=s3` is set
 - [ ] Government data ingestion — requires legal/third-party agreements

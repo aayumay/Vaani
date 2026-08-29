@@ -9,7 +9,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { SafeAreaView, ScrollView, StyleSheet, Text, View, RefreshControl, ActivityIndicator } from 'react-native';
 import { router } from 'expo-router';
 import { colors, spacing, shadow } from '../src/theme';
-import { SectionHeader, styles as ui } from '../src/components/ui';
+import { SectionHeader, DataStatePill, EmptyState, Loading, ScreenHeader, styles as ui } from '../src/components/ui';
 import { EligibilityCard } from '../src/components/EligibilityCard';
 import { NetworkBanner } from '../src/features/voice/components/NetworkBanner';
 import { demoJourneyService } from '../src/services/demo/DemoJourneyService';
@@ -132,20 +132,6 @@ export default function Discover() {
     router.push(`/eligibility/${scheme.id}`);
   };
 
-  // Get data state indicator info
-  const getDataStateInfo = () => {
-    switch (dataState) {
-      case 'live':
-        return { color: '#59A873', label: 'LIVE', bgColor: '#E8F5EC' };
-      case 'demo':
-        return { color: colors.gold, label: 'DEMO', bgColor: '#FEF9E7' };
-      case 'cached':
-        return { color: colors.muted, label: 'CACHED', bgColor: '#F5F5F5' };
-    }
-  };
-
-  const dataStateInfo = getDataStateInfo();
-
   return (
     <SafeAreaView style={styles.safe}>
       <NetworkBanner status={offlineManager.isOnline() ? 'online' : 'offline'} />
@@ -155,33 +141,20 @@ export default function Discover() {
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
         }
       >
-        {/* Data State Indicator */}
-        <View style={[styles.dataState, { backgroundColor: dataStateInfo.bgColor }]}>
-          <View style={[styles.dataStateDot, { backgroundColor: dataStateInfo.color }]} />
-          <Text style={[styles.dataStateText, { color: dataStateInfo.color }]}>
-            {dataStateInfo.label}
-          </Text>
-          {dataState === 'demo' && (
-            <Text style={styles.dataStateNote}>
-              {' '}· Example data only
-            </Text>
-          )}
-          {dataState === 'cached' && (
-            <Text style={styles.dataStateNote}>
-              {' '}· May be outdated
-            </Text>
-          )}
-        </View>
+        <DataStatePill
+          state={dataState}
+          note={dataState === 'demo' ? 'Example data only' : dataState === 'cached' ? 'May be outdated' : undefined}
+        />
 
-        <Text style={styles.eyebrow}>DISCOVER</Text>
-        <Text style={styles.title}>
-          {isHindi ? 'आपके लिए' : isGujarati ? 'તમારા માટે' : 'Useful for you'}
-        </Text>
-        <Text style={styles.subtitle}>
-          {isHindi ? 'आपकी प्रोफाइल से मेल खाती योजनाएं।' :
-           isGujarati ? 'તમારી પ્રોફાઇલ સાથે મળતા યોજનાઓ.' :
-           'Schemes matched to your profile.'}
-        </Text>
+        <ScreenHeader
+          eyebrow="DISCOVER"
+          title={isHindi ? 'आपके लिए' : isGujarati ? 'તમારા માટે' : 'Useful for you'}
+          subtitle={
+            isHindi ? 'आपकी प्रोफाइल से मेल खाती योजनाएं।' :
+            isGujarati ? 'તમારી પ્રોફાઇલ સાથે મળતા યોજનાઓ.' :
+            'Schemes matched to your profile.'
+          }
+        />
 
         <View style={styles.filter}>
           <Text style={styles.filterActive}>
@@ -191,18 +164,28 @@ export default function Discover() {
           <Text style={styles.filterText}>Services</Text>
         </View>
 
-        <SectionHeader 
-          title={isHindi ? 'सुझाए गए' : isGujarati ? 'ભલામણ કરેલ' : 'Recommended'} 
-          action={`${schemes.length}`} 
+        <SectionHeader
+          title={isHindi ? 'सुझाए गए' : isGujarati ? 'ભલામણ કરેલ' : 'Recommended'}
+          action={`${schemes.length}`}
         />
 
         {loading ? (
-          <View style={styles.loadingContainer}>
-            <ActivityIndicator size="small" color={colors.forest} />
-            <Text style={styles.loadingText}>
-              {isHindi ? 'लोड हो रहा है...' : isGujarati ? 'લોડ થઈ રહ્યું છે...' : 'Loading...'}
-            </Text>
-          </View>
+          <Loading
+            label={
+              isHindi ? 'लोड हो रहा है...' :
+              isGujarati ? 'લોડ થઈ રહ્યું છે...' :
+              'Loading...'
+            }
+          />
+        ) : schemes.length === 0 ? (
+          <EmptyState
+            title={isHindi ? 'कोई योजना नहीं मिली' : isGujarati ? 'કોઈ યોજના મળી નથી' : 'No schemes yet'}
+            body={
+              isHindi ? 'अपनी प्रोफाइल अपडेट करें ताकि हम आपके लिए योजनाएं ढूंढ सकें।' :
+              isGujarati ? 'તમારી પ્રોફાઇલ અપડેટ કરો જેથી અમે તમારા માટે યોજનાઓ શોધી શકીએ.' :
+              'Update your profile so we can find schemes for you.'
+            }
+          />
         ) : (
           schemes.map((scheme) => (
             <EligibilityCard

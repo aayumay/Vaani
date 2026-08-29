@@ -30,8 +30,10 @@ yarn-error.*
 .DS_Store
 *.pem
 
-# local env files
-.env*.local
+# local env files (only ignore actual local files, keep .example templates)
+.env
+.env.local
+.env.*.local
 
 # typescript
 *.tsbuildinfo
@@ -42,3 +44,8 @@ yarn-error.*
 
 .commandcode/
 WORK_LOG.txt
+
+# local document storage (created at runtime by LocalStorageProvider)
+vaani-backend/storage/
+vaani-backend/.env
+vaani-backend/tsc.out

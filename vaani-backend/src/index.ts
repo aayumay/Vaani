@@ -278,34 +278,37 @@ async function main() {
   
   // Start server
   app.listen(config.port, () => {
-    const dbStatus = isDatabaseConnected() ? 'PostgreSQL connected' : 'In-memory (development)';
+    const dbStatus = isDatabaseConnected() ? 'PostgreSQL connected' : 'In-memory fallback';
     const configSummary = getSafeConfigSummary();
+    const aiLabel = process.env.GEMINI_API_KEY ? 'Gemini' : 'Mock';
+    const storageRoot = (configSummary.storage.provider === 'local')
+      ? (process.env.STORAGE_LOCAL_PATH || './storage')
+      : configSummary.storage.provider;
     
     console.log(`
  ╔═══════════════════════════════════════════════════════════════════════╗
  ║                                                                       ║
- ║   🎙️  VAANI BACKEND SERVICE - Phase 19                               ║
- ║   Production Deployment Ready                                          ║
+ ║   🎙️  VAANI BACKEND SERVICE                                           ║
+ ║   Native Windows development                                          ║
  ║                                                                       ║
  ║   Server running on: http://localhost:${config.port.toString().padEnd(20)}║
  ║   Environment: ${(process.env.NODE_ENV || 'development').padEnd(50)}║
  ║   Database: ${dbStatus.padEnd(55)}║
  ║                                                                       ║
  ║   Providers:                                                          ║
- ║   AI:        ${aiAvailable ? 'Gemini'.padEnd(55) : 'Mock'.padEnd(55)}║
+ ║   AI:        ${aiLabel.padEnd(55)}║
  ║   OCR:       ${ocrProviderType.padEnd(55)}║
  ║   Embedding: ${embeddingProvider.getModel().padEnd(55)}║
- ║   Storage:   ${configSummary.storage.provider.padEnd(52)}║
+ ║   Storage:   ${storageRoot.toString().padEnd(52)}║
  ║                                                                       ║
- ║   Phase 19 Features:                                                 ║
- ║   ✅ Production configuration validation                                ║
- ║   ✅ PostgreSQL + pgvector integration                               ║
- ║   ✅ Real Gemini embeddings                                           ║
- ║   ✅ Real S3-compatible storage                                       ║
- ║   ✅ Real JWT authentication                                          ║
- ║   ✅ IDOR protection                                                  ║
- ║   ✅ Docker deployment                                               ║
- ║   ✅ Health/readiness endpoints                                       ║
+ ║   Features:                                                          ║
+ ║   ✅ JWT authentication + IDOR protection                            ║
+ ║   ✅ Multilingual conversation + memory                                ║
+ ║   ✅ Eligibility engine + NextBestAction                              ║
+ ║   ✅ Local filesystem storage (S3 provider also available)            ║
+ ║   ✅ PostgreSQL + pgvector (when DB is reachable)                     ║
+ ║   ✅ Gemini AI with bundled Mock fallback                             ║
+ ║   ✅ Health / readiness / metrics endpoints                            ║
  ║   ✅ Audit trail + observability                                      ║
  ║                                                                       ║
  ║   Endpoints:                                                          ║
@@ -322,15 +325,8 @@ async function main() {
  ║   • GET  /metrics                  - Metrics                          ║
  ║   • GET  /api/v1/admin/knowledge/* - Admin dashboard                 ║
  ║                                                                       ║
- ║   Development Mode:                                                  ║
- ║   • Uses in-memory stores                                            ║
- ║   • Mock AI/OCR available                                           ║
- ║   • Demo data loaded                                                 ║
- ║                                                                       ║
- ║   Production Mode:                                                   ║
- ║   • See DEPLOYMENT.md for detailed instructions                      ║
- ║   • Requires: PostgreSQL, JWT_SECRET, CORS_ORIGIN                   ║
- ║   • Docker Compose: docker-compose up -d                             ║
+ ║   Windows Setup: see WINDOWS_SETUP.md                                 ║
+ ║   Production Deployment: see DEPLOYMENT.md                           ║
  ║                                                                       ║
  ╚═══════════════════════════════════════════════════════════════════════╝
     `);
