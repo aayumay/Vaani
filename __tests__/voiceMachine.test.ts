@@ -124,4 +124,15 @@ describe('VoiceMachine — state transitions', () => {
     expect(ctx.transcript).toBe('');
     expect(ctx.error).toBeNull();
   });
+
+  test('speaking → listening on START_LISTENING (interrupt flow)', () => {
+    const machine = createVoiceMachine();
+    machine.send({ type: 'START_LISTENING' });
+    machine.send({ type: 'TRANSCRIPT_READY', transcript: 'Hi', language: 'hi', confidence: 1 });
+    machine.send({ type: 'RESPONSE_READY' });
+    expect(machine.getContext().state).toBe('speaking');
+    // Interrupt: start listening directly from speaking state
+    machine.send({ type: 'START_LISTENING' });
+    expect(machine.getContext().state).toBe('listening');
+  });
 });

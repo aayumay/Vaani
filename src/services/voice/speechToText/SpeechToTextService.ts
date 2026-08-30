@@ -197,9 +197,42 @@ const MOCK_TRANSCRIPTS: Record<string, { transcript: string; language: LanguageC
 
 let _mockTranscriptOverride: string | null = null;
 
-/** Override the mock transcript (useful in tests) */
+/**
+ * Queue of {text, language} entries for deterministic two-way testing.
+ * Each call to startListening() pops the first entry.
+ * When empty, falls back to _mockTranscriptOverride or the language default.
+ */
+let _mockTranscriptQueue: Array<{ transcript: string; language: LanguageCode }> = [];
+
+/** Override the next mock transcript (single-shot, useful in unit tests). */
 export function setMockTranscript(text: string): void {
   _mockTranscriptOverride = text;
+}
+
+/**
+ * Set an ordered queue of transcripts for two-way conversation testing.
+ * Each call to startListening() consumes the next entry.
+ *
+ * Example — alternating hi/en turns:
+ *   setMockTranscriptQueue([
+ *     { transcript: 'Mere liye koi scholarship hai?', language: 'hi' },
+ *     { transcript: 'What can you help me with?',    language: 'en' },
+ *     { transcript: 'Mujhe doctor ke paas jaana hai', language: 'hi' },
+ *     { transcript: 'Can you help me?',              language: 'en' },
+ *   ]);
+ *
+ * Does NOT affect production code paths (only used when MOCK_AI is true).
+ */
+export function setMockTranscriptQueue(
+  queue: Array<{ transcript: string; language: LanguageCode }>
+): void {
+  _mockTranscriptQueue = [...queue];
+}
+
+/** Clear the mock queue and any single-shot override. */
+export function clearMockTranscriptQueue(): void {
+  _mockTranscriptQueue = [];
+  _mockTranscriptOverride = null;
 }
 
 class MockSTT implements SpeechToTextService {
@@ -220,10 +253,27 @@ class MockSTT implements SpeechToTextService {
           reject(err);
           return;
         }
+
+        // 1. Pop from queue if available (two-way testing support)
+        if (_mockTranscriptQueue.length > 0) {
+          const entry = _mockTranscriptQueue.shift()!;
+          resolve({ transcript: entry.transcript, language: entry.language, confidence: 0.95 });
+          return;
+        }
+
+        // 2. Single-shot override
+        if (_mockTranscriptOverride !== null) {
+          const override = _mockTranscriptOverride;
+          _mockTranscriptOverride = null; // consume
+          resolve({ transcript: override, language: language ?? 'hi', confidence: 0.95 });
+          return;
+        }
+
+        // 3. Default language-keyed transcript
         const key = language ?? 'default';
         const entry = MOCK_TRANSCRIPTS[key] ?? MOCK_TRANSCRIPTS.default!;
         resolve({
-          transcript: _mockTranscriptOverride ?? entry.transcript,
+          transcript: entry.transcript,
           language: entry.language,
           confidence: 0.95,
         });

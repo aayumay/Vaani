@@ -385,7 +385,7 @@ class NextBestActionService {
    * Get localized label for an action
    */
   getLocalizedAction(action: NextBestActionType, lang: LanguageCode): string {
-    const labels: Record<NextBestActionType, Record<LanguageCode, string>> = {
+    const labels: Record<NextBestActionType, Partial<Record<LanguageCode, string>>> = {
       'ASK_FOR_INFORMATION': { 
         en: 'Provide Information', 
         hi: 'जानकारी दें', 

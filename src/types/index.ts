@@ -23,6 +23,15 @@ export type LanguageCode =
   | 'as'    // Assamese
   | 'ur'    // Urdu
   | 'bho'   // Bhojpuri
+  | 'ne'    // Nepali
+  | 'sd'    // Sindhi
+  | 'ks'    // Kashmiri
+  | 'mai'   // Maithili
+  | 'doi'   // Dogri
+  | 'sat'   // Santali
+  | 'brx'   // Bodo
+  | 'kon'   // Konkani
+  | 'lus'   // Mizo
   | 'mixed'; // Code-switched/multilingual
 
 export type VoiceState =

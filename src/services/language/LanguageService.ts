@@ -216,6 +216,123 @@ export const LANGUAGE_METADATA: Record<LanguageCode, LanguageMetadata> = {
     isIndic: true,
     romanizedSupported: true,
   },
+  ne: {
+    code: 'ne',
+    name: 'Nepali',
+    nativeName: 'नेपाली',
+    script: 'devanagari',
+    sttSupported: false,
+    ttsSupported: false,
+    sttLocale: 'ne-NP',
+    ttsLocale: 'ne-NP',
+    fallbackLanguage: 'hi',
+    isIndic: true,
+    romanizedSupported: true,
+  },
+  sd: {
+    code: 'sd',
+    name: 'Sindhi',
+    nativeName: 'سنڌي',
+    script: 'arabic',
+    sttSupported: false,
+    ttsSupported: false,
+    sttLocale: 'sd-PK',
+    ttsLocale: 'sd-PK',
+    fallbackLanguage: 'ur',
+    isIndic: true,
+    romanizedSupported: true,
+  },
+  ks: {
+    code: 'ks',
+    name: 'Kashmiri',
+    nativeName: 'کٲشُر',
+    script: 'arabic',
+    sttSupported: false,
+    ttsSupported: false,
+    sttLocale: 'ks-IN',
+    ttsLocale: 'ks-IN',
+    fallbackLanguage: 'ur',
+    isIndic: true,
+    romanizedSupported: true,
+  },
+  mai: {
+    code: 'mai',
+    name: 'Maithili',
+    nativeName: 'मैथिली',
+    script: 'devanagari',
+    sttSupported: false,
+    ttsSupported: false,
+    sttLocale: 'mai-IN',
+    ttsLocale: 'mai-IN',
+    fallbackLanguage: 'hi',
+    isIndic: true,
+    romanizedSupported: true,
+  },
+  doi: {
+    code: 'doi',
+    name: 'Dogri',
+    nativeName: 'डोगरी',
+    script: 'devanagari',
+    sttSupported: false,
+    ttsSupported: false,
+    sttLocale: 'doi-IN',
+    ttsLocale: 'doi-IN',
+    fallbackLanguage: 'pa',
+    isIndic: true,
+    romanizedSupported: true,
+  },
+  sat: {
+    code: 'sat',
+    name: 'Santali',
+    nativeName: 'ᱥᱟᱱᱛᱟᱞᱤ',
+    script: 'latin',
+    sttSupported: false,
+    ttsSupported: false,
+    sttLocale: 'sat-IN',
+    ttsLocale: 'sat-IN',
+    fallbackLanguage: 'bn',
+    isIndic: true,
+    romanizedSupported: true,
+  },
+  brx: {
+    code: 'brx',
+    name: 'Bodo',
+    nativeName: 'बड़ो',
+    script: 'latin',
+    sttSupported: false,
+    ttsSupported: false,
+    sttLocale: 'brx-IN',
+    ttsLocale: 'brx-IN',
+    fallbackLanguage: 'as',
+    isIndic: true,
+    romanizedSupported: true,
+  },
+  kon: {
+    code: 'kon',
+    name: 'Konkani',
+    nativeName: 'कोंकणी',
+    script: 'devanagari',
+    sttSupported: false,
+    ttsSupported: false,
+    sttLocale: 'kok-IN',
+    ttsLocale: 'kok-IN',
+    fallbackLanguage: 'mr',
+    isIndic: true,
+    romanizedSupported: true,
+  },
+  lus: {
+    code: 'lus',
+    name: 'Mizo',
+    nativeName: 'Mizo',
+    script: 'latin',
+    sttSupported: false,
+    ttsSupported: false,
+    sttLocale: 'lus-IN',
+    ttsLocale: 'lus-IN',
+    fallbackLanguage: 'en',
+    isIndic: true,
+    romanizedSupported: true,
+  },
   mixed: {
     code: 'mixed',
     name: 'Mixed/Code-switched',
@@ -312,16 +429,16 @@ const COMMON_ENGLISH = new Set([
 // ─── Script to Language Mapping ──────────────────────────────────────────────
 
 const SCRIPT_TO_LANGUAGE: Record<string, LanguageCode> = {
-  devanagari: 'hi',  // Hindi/Marathi/Bhojpuri
+  devanagari: 'hi',  // Hindi/Marathi/Bhojpuri/Nepali/Maithili/Dogri/Konkani
   gujarati: 'gu',
   tamil: 'ta',
   telugu: 'te',
   kannada: 'kn',
   malayalam: 'ml',
-  bengali: 'bn',  // Bengali/Assamese
+  bengali: 'bn',  // Bengali/Assamese/Santali
   oriya: 'or',
   punjabi: 'pa',
-  arabic: 'ur',  // Urdu
+  arabic: 'ur',  // Urdu/Sindhi/Kashmiri
 };
 
 // ─── Language Service ────────────────────────────────────────────────────────
@@ -858,7 +975,7 @@ export class LanguageService {
   getErrorMessage(errorCode: string): string {
     const lang = this._preference.preferred === 'mixed' ? 'en' : this._preference.preferred;
     
-    const messages: Record<LanguageCode, Record<string, string>> = {
+    const messages: Partial<Record<LanguageCode, Partial<Record<string, string>>>> = {
       en: {
         MIC_PERMISSION_DENIED: "I couldn't access your microphone. Please check your permissions.",
         MIC_UNAVAILABLE: "Microphone is not available on this device.",
@@ -1009,10 +1126,9 @@ export class LanguageService {
 
     const langMessages = messages[lang];
     if (langMessages) {
-      return langMessages[errorCode] || langMessages.UNKNOWN || messages.en.UNKNOWN;
+      return langMessages[errorCode] ?? langMessages['UNKNOWN'] ?? messages.en?.UNKNOWN ?? '';
     }
-    
-    return messages.en[errorCode] || messages.en.UNKNOWN;
+    return messages.en?.[errorCode] ?? messages.en?.UNKNOWN ?? '';
   }
 }
 

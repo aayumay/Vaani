@@ -1,22 +1,23 @@
 /**
- * Voice screen — Phase 24 real-time voice translation.
+ * Voice screen — Phase 24 real-time voice translation (FIXED).
  *
- * This is Vaani's PRIMARY experience: a two-way language bridge.
- *
+ * Two-way talk-back loop:
  *   Person A speaks (source language)
- *     → recognize → translate → speak (target language)
- *   → listen again
+ *     → STT → translate → TTS (target language)
+ *   → automatically listens again
  *   Person B speaks (target language)
- *     → translate back → speak (source language)
- *   → listen again
+ *     → STT → translate → TTS (source language)
+ *   → automatically listens again
+ *   → repeat until "Stop" is pressed
  *
- * Reuses the existing STT/TTS singletons and voiceMachine. Translation is
- * provided by the demo dictionary (translationService); when a phrase has
- * no demo translation, the screen reports that honestly instead of
- * fabricating a translation.
+ * The mic button / Start Conversation button drives startConversation().
+ * No additional button press is needed between turns.
+ *
+ * UI state (Listening / Translating / Speaking) is derived from the real
+ * voiceMachine state — never from timers or fake flags.
  */
 
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -42,43 +43,46 @@ import {
   spacing,
 } from '../src/theme';
 
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+
 function toOrbState(state: string): VoiceOrbState {
   switch (state) {
-    case 'listening':
-      return 'listening';
+    case 'listening':  return 'listening';
     case 'processing':
-    case 'thinking':
-      return 'thinking';
-    case 'speaking':
-      return 'speaking';
-    case 'error':
-      return 'interrupted';
-    default:
-      return 'idle';
+    case 'thinking':   return 'thinking';
+    case 'speaking':   return 'speaking';
+    case 'error':      return 'interrupted';
+    default:           return 'idle';
   }
 }
 
-function stateTitle(state: string): string {
+function stateTitle(state: string, conversationActive: boolean): string {
   switch (state) {
-    case 'listening':
-      return 'Listening...';
+    case 'listening':  return 'Listening...';
     case 'processing':
-    case 'thinking':
-      return 'Translating...';
-    case 'speaking':
-      return 'Speaking...';
+    case 'thinking':   return 'Translating...';
+    case 'speaking':   return 'Speaking...';
     default:
-      return 'Tap to speak';
+      return conversationActive ? 'Starting...' : 'Tap to start';
   }
 }
 
-function stateSub(state: string, errorMessage: string | null): string {
-  if (state === 'listening') return 'Speak naturally in your language';
-  if (state === 'processing' || state === 'thinking') return 'Converting your words';
-  if (state === 'speaking') return 'Playing the translation';
-  if (errorMessage) return errorMessage;
-  return 'Real-time voice translation';
+function stateSub(
+  state: string,
+  errorMessage: string | null,
+  sourceLanguage: LanguageCode,
+  targetLanguage: LanguageCode,
+  conversationActive: boolean
+): string {
+  if (errorMessage && state !== 'listening') return errorMessage;
+  if (state === 'listening') return `Speak in ${languageLabel(sourceLanguage)} or ${languageLabel(targetLanguage)}`;
+  if (state === 'processing' || state === 'thinking') return 'Converting your words...';
+  if (state === 'speaking') return 'Playing the translation — mic is off';
+  if (conversationActive) return 'Starting conversation...';
+  return 'Real-time two-way voice translation';
 }
+
+// ─── Component ────────────────────────────────────────────────────────────────
 
 export default function VoiceScreen() {
   const router = useRouter();
@@ -91,28 +95,37 @@ export default function VoiceScreen() {
     swapLanguages,
     turns,
     errorMessage,
-    startListening,
-    cancelListening,
+    conversationActive,
+    startConversation,
+    stopConversation,
     interrupt,
   } = useVoiceTranslation();
 
-  const [showTranscript, setShowTranscript] = useState(true);
+  const scrollRef = useRef<ScrollView>(null);
 
   const orbState = toOrbState(voiceState);
+  const isBusy = voiceState === 'processing' || voiceState === 'thinking';
 
-  const handleMicPress = useCallback(() => {
+  // Auto-scroll to latest transcript turn
+  const handleContentSizeChange = useCallback(() => {
+    scrollRef.current?.scrollToEnd({ animated: true });
+  }, []);
+
+  // Main button press handler
+  const handleMainButton = useCallback(() => {
     if (voiceState === 'speaking') {
+      // Interrupt TTS — conversation loop will auto-resume listening
       interrupt();
       return;
     }
-    if (voiceState === 'listening') {
-      // Allow cancel; the transcript commits when speech ends.
-      cancelListening();
+    if (conversationActive) {
+      // Stop the conversation
+      stopConversation();
       return;
     }
-    if (voiceState === 'processing' || voiceState === 'thinking') return;
-    void startListening();
-  }, [voiceState, interrupt, cancelListening, startListening]);
+    // Start the two-way conversation loop
+    startConversation();
+  }, [voiceState, conversationActive, interrupt, stopConversation, startConversation]);
 
   const selectLanguage = useCallback(
     (which: 'source' | 'target', lang: LanguageCode) => {
@@ -122,8 +135,30 @@ export default function VoiceScreen() {
     [setSourceLanguage, setTargetLanguage]
   );
 
+  // Label for the main action button
+  const mainButtonLabel = (() => {
+    if (voiceState === 'speaking') return '⏸';
+    if (conversationActive) return '⏹';
+    return '🎙';
+  })();
+
+  const mainButtonA11y = (() => {
+    if (voiceState === 'speaking') return 'Tap to interrupt — other person can speak';
+    if (conversationActive) return 'Tap to stop conversation';
+    return 'Tap to start two-way conversation';
+  })();
+
+  const footerHint = (() => {
+    if (voiceState === 'speaking') return 'Tap ⏸ to interrupt — then the other person can speak';
+    if (voiceState === 'listening') return 'Speak now — Vaani is listening...';
+    if (isBusy) return 'Translating your words...';
+    if (conversationActive) return 'Starting...';
+    return 'Tap 🎙 to begin • No button needed between turns';
+  })();
+
   return (
     <SafeAreaView style={styles.safe}>
+      {/* ── Header ── */}
       <View style={styles.header}>
         <Pressable
           accessibilityRole="button"
@@ -135,7 +170,7 @@ export default function VoiceScreen() {
         </Pressable>
         <View style={styles.headerCenter}>
           <Text style={styles.headerTitle}>Vaani</Text>
-          <Text style={styles.headerSub}>Real-time voice translation</Text>
+          <Text style={styles.headerSub}>Two-way real-time translation</Text>
         </View>
         <Pressable
           accessibilityRole="button"
@@ -148,7 +183,7 @@ export default function VoiceScreen() {
       </View>
 
       <View style={styles.body}>
-        {/* Language selector */}
+        {/* ── Language selector ── */}
         <View style={styles.langRow}>
           <Pressable
             accessibilityRole="button"
@@ -178,23 +213,44 @@ export default function VoiceScreen() {
           </Pressable>
         </View>
 
-        {/* Animated orb */}
+        {/* ── Direction indicator ── */}
+        {conversationActive && (
+          <View style={styles.directionBadge}>
+            <Text style={styles.directionText}>
+              {voiceState === 'speaking'
+                ? '🔊 Speaking — mic off'
+                : voiceState === 'listening'
+                  ? '🎙 Listening...'
+                  : '⟳ Two-way loop active'}
+            </Text>
+          </View>
+        )}
+
+        {/* ── Animated orb ── */}
         <View style={styles.orbWrap}>
           <VoiceOrb state={orbState} size={150} />
         </View>
 
         <Text style={styles.stateTitle} accessibilityLiveRegion="polite">
-          {stateTitle(voiceState)}
+          {stateTitle(voiceState, conversationActive)}
         </Text>
-        <Text style={styles.stateSub}>{stateSub(voiceState, errorMessage)}</Text>
+        <Text style={styles.stateSub}>
+          {stateSub(voiceState, errorMessage, sourceLanguage, targetLanguage, conversationActive)}
+        </Text>
 
-        {/* Translation transcript */}
-        {showTranscript && turns.length > 0 && (
-          <ScrollView style={styles.transcriptBox} contentContainerStyle={styles.transcriptContent}>
+        {/* ── Translation transcript ── */}
+        {turns.length > 0 && (
+          <ScrollView
+            ref={scrollRef}
+            style={styles.transcriptBox}
+            contentContainerStyle={styles.transcriptContent}
+            onContentSizeChange={handleContentSizeChange}
+          >
             {turns.map((t, i) => (
               <View key={i} style={styles.turn}>
                 <Text style={styles.turnLabel}>
                   {languageLabel(t.sourceLanguage)} → {languageLabel(t.targetLanguage)}
+                  {t.isDemo ? '  •  demo' : ''}
                 </Text>
                 <View style={styles.sourceLine}>
                   <Text style={styles.sourceText}>{t.sourceText}</Text>
@@ -208,51 +264,44 @@ export default function VoiceScreen() {
         )}
       </View>
 
+      {/* ── Footer ── */}
       <View style={styles.footer}>
-        {voiceState === 'processing' || voiceState === 'thinking' ? (
+        {isBusy && (
           <View style={styles.thinkingRow}>
             <ActivityIndicator size="small" color={lavender.accent} />
             <Text style={styles.thinkingText}>Translating…</Text>
           </View>
-        ) : null}
+        )}
 
-        {/* Large central mic button — interruptible */}
+        {/* Main action button */}
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={
-            voiceState === 'speaking'
-              ? 'Tap to interrupt'
-              : voiceState === 'listening'
-                ? 'Tap to cancel'
-                : 'Tap to speak'
-          }
-          accessibilityHint={voiceState === 'speaking' ? 'Interrupts playback' : undefined}
-          onPress={handleMicPress}
+          accessibilityLabel={mainButtonA11y}
+          onPress={handleMainButton}
+          disabled={isBusy}
           style={({ pressed }) => [
             styles.mic,
-            orbState === 'listening' && styles.micListening,
-            orbState === 'speaking' && styles.micSpeaking,
-            pressed && styles.micPressed,
+            conversationActive && styles.micActive,
+            voiceState === 'listening' && styles.micListening,
+            voiceState === 'speaking' && styles.micSpeaking,
+            isBusy && styles.micBusy,
+            pressed && !isBusy && styles.micPressed,
           ]}
         >
-          {voiceState === 'processing' || voiceState === 'thinking' ? (
+          {isBusy ? (
             <ActivityIndicator size="large" color={colors.white} />
           ) : (
-            <Text style={styles.micIcon}>{voiceState === 'speaking' ? '⏸' : '🎙'}</Text>
+            <Text style={styles.micIcon}>{mainButtonLabel}</Text>
           )}
         </Pressable>
 
-        <Text style={styles.footerHint}>
-          {voiceState === 'speaking'
-            ? 'Tap to interrupt — then the other person can speak'
-            : voiceState === 'listening'
-              ? 'Listening… speak now'
-              : 'Speak, and Vaani will translate it out loud'}
-        </Text>
+        <Text style={styles.footerHint}>{footerHint}</Text>
       </View>
     </SafeAreaView>
   );
 }
+
+// ─── Styles ───────────────────────────────────────────────────────────────────
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.white },
@@ -298,7 +347,7 @@ const styles = StyleSheet.create({
   langPillTarget: {
     backgroundColor: colors.white,
     borderWidth: 1,
-    borderColor: lavender[200],
+    borderColor: lavender.accentSoft,
   },
   langPillText: {
     color: colors.ink,
@@ -315,6 +364,20 @@ const styles = StyleSheet.create({
     ...shadowAccent,
   },
   swapIcon: { color: colors.white, fontSize: 20, fontWeight: fontWeight.bold },
+
+  // Direction badge
+  directionBadge: {
+    backgroundColor: lavender.soft,
+    borderRadius: radii.pill,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 6,
+    marginBottom: spacing.xs,
+  },
+  directionText: {
+    color: lavender.accent,
+    fontSize: fontSize.sm,
+    fontWeight: fontWeight.semibold,
+  },
 
   // Orb
   orbWrap: { marginTop: spacing.sm, marginBottom: spacing.sm },
@@ -350,6 +413,7 @@ const styles = StyleSheet.create({
     fontWeight: fontWeight.extrabold,
     letterSpacing: 1,
     marginBottom: 4,
+    textTransform: 'uppercase',
   },
   sourceLine: {
     backgroundColor: colors.white,
@@ -394,10 +458,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     ...shadowAccent,
   },
-  micListening: { backgroundColor: lavender.accentDark },
-  micSpeaking: { backgroundColor: lavender.accent },
-  micPressed: { transform: [{ scale: 0.96 }], opacity: 0.95 },
-  micIcon: { fontSize: 36, color: colors.white },
+  micActive:    { backgroundColor: '#5C3DB0' },          // deep purple = conversation running
+  micListening: { backgroundColor: lavender.accentDark }, // darker while listening
+  micSpeaking:  { backgroundColor: lavender.accent },
+  micBusy:      { opacity: 0.7 },
+  micPressed:   { transform: [{ scale: 0.96 }], opacity: 0.95 },
+  micIcon:      { fontSize: 36, color: colors.white },
   footerHint: {
     color: colors.muted,
     fontSize: fontSize.sm,

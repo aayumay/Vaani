@@ -246,7 +246,7 @@ const ERROR_REGISTRY: Record<VaaniErrorCode, Omit<VaaniErrorInfo, 'userMessage' 
 
 // ─── Alternative Labels ──────────────────────────────────────────────────────
 
-type SupportedLang = 'en' | 'hi' | 'gu' | 'mr' | 'bn' | 'pa' | 'ta' | 'te' | 'kn' | 'ml' | 'or' | 'as' | 'ur' | 'bho';
+type SupportedLang = LanguageCode;
 
 const ALTERNATIVE_LABELS: Record<string, Partial<Record<SupportedLang, string>>> = {
   type: { en: 'Type instead', hi: 'टाइप करें', gu: 'Type करो', mr: 'टाइप करा', bho: 'टाइप करीं' },

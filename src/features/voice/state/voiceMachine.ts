@@ -69,6 +69,7 @@ const transitions: TransitionMap = {
   speaking: {
     SPEAKING_DONE: 'idle',
     CANCEL: 'idle',
+    START_LISTENING: 'listening', // interrupt TTS → immediately start next turn
     ERROR: 'error',
   },
   error: {
