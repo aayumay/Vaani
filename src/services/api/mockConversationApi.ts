@@ -90,6 +90,18 @@ const responses: MockResponses = {
     sources: [],
     isGrounded: false,
   },
+  // Out-of-scope queries (travel directions, casual chat, etc). Returns an
+  // honest "I can't help with that" instead of fabricating a scholarship reply.
+  out_of_scope: {
+    text: {
+      en: "I'm Vaani, your assistant for Indian government welfare schemes, scholarships, and documents. That doesn't sound like something I can help with — but I can guide you through scholarships, scheme eligibility, or required documents. What would you like to know?",
+      hi: "Main Vaani hoon, aapki sarkari yojanaon, scholarships, aur documents mein madad ke liye. Yeh sawaal mere kaam ka nahi hai — lekin main scholarships, yojana eligibility, ya documents ke baare mein guide kar sakti hoon. Kya jaanna chahenge?",
+      gu: "Hu Vaani chhu, Bharatiya sarkari yojana, scholarships ane documents ma tamari madad mate. Aa sawaal maa help karwi maate naathi — pan scholarships, yojana eligibility, ke documents vishe hu guide karu shakhu chhu. Shu janvu che?",
+      mixed: "Main Vaani hoon, government schemes, scholarships aur documents ke liye. Yeh mere scope mein nahi hai — lekin scholarships, yojana, ya documents ke baare mein main help kar sakti hoon. Kya jaanna chahenge?",
+    },
+    sources: [],
+    isGrounded: false,
+  },
 };
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -109,6 +121,16 @@ function detectTopic(message: string, history?: AIRequest['history']): string {
   if (/scholarship|chatravritti|joiye|hai\?|che\?|bursary/.test(lower)) return 'scholarship';
   if (/form|fill|apply|bharna|bharvu|avedan/.test(lower)) return 'form';
   if (/document|certificate|proof|aadhaar|dastavej/.test(lower)) return 'document';
+
+  // Out-of-scope: travel/directions/casual queries. Recognised in Hindi,
+  // Gujarati, and English. We don't fabricate — return a polite "I can't
+  // help with that" reply that redirects back to schemes/documents.
+  const outOfScope =
+    /\b(bank|station|hospital|hotel|restaurant|cafe|shop|bus|train|flight|taxi|airport|road|map|direction|navigate|way|path)\b/.test(lower) ||
+    /\b(jaana|jana|jaa|jay|jau|javu|java|gesh|ges|jau chu|javu chu|going|go to|how to get|where is)\b/.test(lower) ||
+    /\b(khana|khana|food|water|drink|sleep|weather|time|date)\b/.test(lower);
+  if (outOfScope) return 'out_of_scope';
+
   return 'default';
 }
 
@@ -142,7 +164,7 @@ export async function postMockConversation(req: AIRequest): Promise<AIResponse> 
   return {
     message,
     language: lang,
-    intent: topic === 'default' ? 'general_question' : topic,
+    intent: topic === 'default' ? 'general_question' : topic === 'out_of_scope' ? 'out_of_scope' : topic,
     conversationId: req.conversationId,
     sources: entry.sources,
     actions: [],

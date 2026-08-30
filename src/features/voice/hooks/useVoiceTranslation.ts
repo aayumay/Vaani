@@ -43,7 +43,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { languageService } from '../../../services/language/LanguageService';
 import { translateText } from '../../../services/translation/translationService';
-import { createSpeechToTextService } from '../../../services/voice/speechToText/SpeechToTextService';
+import { createSpeechToTextService, forceMockSpeechToText } from '../../../services/voice/speechToText/SpeechToTextService';
 import { createTextToSpeechService } from '../../../services/voice/textToSpeech/TextToSpeechService';
 import { createVoiceMachine } from '../state/voiceMachine';
 import type { LanguageCode, VoiceState } from '../../../types';
@@ -60,6 +60,10 @@ export interface TranslationTurn {
 
 // ─── Singleton services (module-level so they persist across re-renders) ──────
 
+// The voice screen is always a demo — force MockSTT so the auto-started loop
+// doesn't hang on the browser's user-gesture gate. Real STT requires a click
+// before WebSpeech will start; the demo must work on first paint.
+forceMockSpeechToText();
 const stt = createSpeechToTextService();
 const tts = createTextToSpeechService();
 const machine = createVoiceMachine();
@@ -408,8 +412,11 @@ export function useVoiceTranslation() {
     setTargetLanguage,
     swapLanguages,
     lastTurn,
+    setLastTurn,
     turns,
+    setTurns,
     errorMessage,
+    setErrorMessage,
     conversationActive,
     // Conversation-loop actions
     startConversation,

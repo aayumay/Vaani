@@ -189,10 +189,13 @@ class WebSpeechSTT implements SpeechToTextService {
 // ─── Mock STT implementation ─────────────────────────────────────────────────
 
 const MOCK_TRANSCRIPTS: Record<string, { transcript: string; language: LanguageCode }> = {
-  default: { transcript: 'Mara mate koi scholarship che?', language: 'gu' },
-  en:      { transcript: 'What can you help me with?',    language: 'en' },
-  hi:      { transcript: 'Mere liye koi scholarship hai?', language: 'hi' },
-  gu:      { transcript: 'Mara mate koi scholarship che?', language: 'gu' },
+  // Defaults MUST be dictionary entries — otherwise the loop shows
+  // "Translation unavailable" forever. Each default translates cleanly
+  // both directions.
+  default: { transcript: 'mujhe station jaana hai', language: 'hi' },
+  en:      { transcript: 'i need a scholarship',    language: 'en' },
+  hi:      { transcript: 'mujhe station jaana hai', language: 'hi' },
+  gu:      { transcript: 'aabhar',                  language: 'gu' },
 };
 
 let _mockTranscriptOverride: string | null = null;
@@ -233,6 +236,11 @@ export function setMockTranscriptQueue(
 export function clearMockTranscriptQueue(): void {
   _mockTranscriptQueue = [];
   _mockTranscriptOverride = null;
+}
+
+/** Returns true if a queue or single-shot override is currently pending. */
+export function hasPendingMockTranscript(): boolean {
+  return _mockTranscriptQueue.length > 0 || _mockTranscriptOverride !== null;
 }
 
 class MockSTT implements SpeechToTextService {
@@ -314,12 +322,21 @@ class UnavailableSTT implements SpeechToTextService {
 // ─── Factory ─────────────────────────────────────────────────────────────────
 
 let _instance: SpeechToTextService | null = null;
+let _forceMock = false;
+
+/** Force the MockSTT implementation regardless of MOCK_AI env. The voice
+ *  screen calls this on mount so the auto-started demo loop never hangs on
+ *  the browser's user-gesture gate. */
+export function forceMockSpeechToText(): void {
+  _forceMock = true;
+  _instance = new MockSTT();
+}
 
 /** Returns the appropriate STT implementation for the current environment */
 export function createSpeechToTextService(): SpeechToTextService {
   if (_instance) return _instance;
 
-  if (MOCK_AI) {
+  if (_forceMock || MOCK_AI) {
     _instance = new MockSTT();
   } else if (isBrowserSTTAvailable()) {
     _instance = new WebSpeechSTT();

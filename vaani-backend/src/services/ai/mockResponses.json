@@ -95,6 +95,15 @@
     "pa": "ਮੇਰੇ ਕੋਲ ਇਸ ਵਿਸ਼ੇ ਲਈ ਪੜਤਾਲੀ ਜਾਣਕਾਰੀ ਇਸ ਵੇਲੇ ਉਪਲਬਧ ਨਹੀਂ ਹੈ. ਮੈਂ ਕੋਈ ਜਵਾਬ ਨਹੀਂ ਬਣਾਊਂਗਾ. ਕੀ ਤੁਸੀਂ ਆਪਣਾ ਸਵਾਲ ਕਿਸੇ ਹੋਰ ਤਰੀਕੇ ਨਾਲ ਪੁੱਛ ਸਕਦੇ ਹੋ, ਜਾਂ ਕਿਸ ਯੋਜਨਾ ਬਾਰੇ ਪੁੱਛ ਰਹੇ ਹੋ ਦੱਸੋ?",
     "mixed": "I do not have verified information for this in my current knowledge base. Could you rephrase, or tell me which scheme or topic you are asking about?"
   },
+  "outOfScope": {
+    "en": "I'm Vaani — I help with government welfare schemes, scholarships, and required documents. That sounds like a travel or general question, which I can't answer directly. But if you tell me which scheme you are looking for, or which documents you need, I can help you check eligibility and guide you step by step.",
+    "hi": "मैं वाणी हूँ — मैं सरकारी योजनाओं, छात्रवृत्ति, और ज़रूरी दस्तावेज़ों में मदद करती हूँ. यह यात्रा या सामान्य सवाल लग रहा है, जिसका मैं सीधा जवाब नहीं दे सकती. लेकिन अगर आप बताएँ कि आप कौन-सी योजना या कौन-से दस्तावेज़ ढूंढ रहे हैं, तो मैं पात्रता जाँचने और आपको step-by-step मदद कर सकती हूँ.",
+    "gu": "હું વાણી છું — હું સરકારી યોજનાઓ, શિષ્યવૃત્તિ, અને જરૂરી દસ્તાવેજોમાં મદદ કરું છું. આ મુસાફરી અથવા સામાન્ય પ્રશ્ન જેવો લાગે છે, જેનો હું સીધો જવાબ આપી શકતી નથી. પણ જો તમે કહો કે તમે કઈ યોજના અથવા કયા દસ્તાવેજો શોધો છો, તો હું પાત્રતા ચકાસવામાં અને તમને step-by-step મદદ કરી શકું છું.",
+    "mr": "मी वाणी आहे — मी सरकारी योजना, शिष्यवृत्ती, आणि आवश्यक कागदपत्रांमध्ये मदत करते. हा प्रवास किंवा सामान्य प्रश्नासारखा वाटतो, ज्याचे मी थेट उत्तर देऊ शकत नाही. पण तुम्ही सांगितले की कोणती योजना किंवा कोणती कागदपत्रे शोधत आहात, तर मी पात्रता तपासण्यात आणि तुम्हाला step-by-step मदत करू शकते.",
+    "bn": "আমি বাণী — আমি সরকারি প্রকল্প, বৃত্তি, এবং প্রয়োজনীয় নথিতে সাহায্য করি। এটি ভ্রমণ বা সাধারণ প্রশ্নের মতো শোনাচ্ছে, যার সরাসরি উত্তর আমি দিতে পারি না। কিন্তু আপনি বললে আপনি কোন প্রকল্প বা কোন নথি খুঁজছেন, আমি যোগ্যতা যাচাই করতে এবং ধাপে ধাপে সাহায্য করতে পারি।",
+    "pa": "ਮੈਂ ਵਾਣੀ ਹਾਂ — ਮੈਂ ਸਰਕਾਰੀ ਯੋਜਨਾਵਾਂ, ਵਜ਼ੀਫ਼ਿਆਂ, ਅਤੇ ਲੋੜੀਂਦੇ ਦਸਤਾਵੇਜ਼ਾਂ ਵਿੱਚ ਮਦਦ ਕਰਦੀ ਹਾਂ। ਇਹ ਯਾਤਰਾ ਜਾਂ ਆਮ ਸਵਾਲ ਵਰਗਾ ਲੱਗਦਾ ਹੈ, ਜਿਸ ਦਾ ਸਿੱਧਾ ਜਵਾਬ ਮੈਂ ਨਹੀਂ ਦੇ ਸਕਦੀ। ਪਰ ਜੇ ਤੁਸੀਂ ਦੱਸੋ ਕਿ ਤੁਸੀਂ ਕਿਹੜੀ ਯੋਜਨਾ ਜਾਂ ਕਿਹੜੇ ਦਸਤਾਵੇਜ਼ ਲੱਭ ਰਹੇ ਹੋ, ਤਾਂ ਮੈਂ ਯੋਗਤਾ ਜਾਂਚਣ ਅਤੇ ਤੁਹਾਨੂੰ ਕਦਮ-ਦਰ-ਕਦਮ ਮਦਦ ਕਰ ਸਕਦੀ ਹਾਂ।",
+    "mixed": "I'm Vaani — I help with government welfare schemes, scholarships, and required documents. That sounds like a general question, which I can't answer directly. But tell me which scheme or document you are looking for, and I can help you check eligibility step by step."
+  },
   "eligible": {
     "en": "Good news! Based on your profile, you appear to be eligible for \"{name}\".",
     "hi": "अच्छी खबर! आपके प्रोफ़ाइल के आधार पर, आप \"{name}\" के लिए पात्र दिखते हैं.",

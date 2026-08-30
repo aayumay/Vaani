@@ -191,6 +191,9 @@ const DEMO_ENTRIES: DemoEntry[] = [
   { from: 'en', to: 'hi', source: 'please help me', target: 'कृपया मेरी मदद करें।' },
   { from: 'en', to: 'hi', source: 'thank you', target: 'धन्यवाद।' },
   { from: 'en', to: 'hi', source: 'how are you', target: 'आप कैसे हैं?' },
+  // Reverse-direction pairs for the demo loop alternation:
+  { from: 'en', to: 'hi', source: 'i need to go to the station', target: 'मुझे स्टेशन जाना है।' },
+  { from: 'en', to: 'hi', source: 'i need to see a doctor', target: 'मुझे डॉक्टर से मिलना है।' },
   // MockSTT default en transcript and common talk-back phrases
   { from: 'en', to: 'hi', source: 'what can you help me with', target: 'आप मेरी किस तरह मदद कर सकते हैं?' },
   { from: 'en', to: 'hi', source: 'is there any scholarship for me', target: 'क्या मेरे लिए कोई छात्रवृत्ति है?' },

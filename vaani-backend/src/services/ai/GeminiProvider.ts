@@ -30,6 +30,7 @@ import {
   MOCK_APPLICATION_PROCESS,
   MOCK_LANGUAGE_SWITCH,
   MOCK_NO_DATA,
+  MOCK_OUT_OF_SCOPE,
   MOCK_ELIGIBLE,
   MOCK_LIKELY_ELIGIBLE,
   MOCK_INCOMPLETE,
@@ -158,6 +159,27 @@ function isAskingAboutDeadlines(message: string): boolean {
     lower.includes('last date') ||
     /कब तक|छેલ્લી तारीख/.test(message)
   );
+}
+
+/**
+ * Detect out-of-scope queries: travel, directions, casual chat, food, weather.
+ * These don't relate to schemes/documents/eligibility, so we route to a
+ * friendly "I'm Vaani for schemes, ask me about a scheme" reply instead of
+ * the dry "no verified info" honest-failure mode.
+ */
+function isOutOfScope(message: string): boolean {
+  const lower = message.toLowerCase();
+  // English tokens
+  const enHits =
+    /\b(bank|station|hospital|hotel|restaurant|cafe|shop|bus|train|flight|taxi|airport|road|map|direction|navigate|way|path|food|water|weather|time|date|today|tomorrow)\b/.test(lower);
+  // Hindi travel verbs
+  const hiHits =
+    /\b(jaana|jana|jaa|jay|jau|java|ges|jaisa|kahan|kahan hai|kaha|kaise|kab)\b/.test(lower) ||
+    /जाना|जाने|जाऊँ|जाओ|कहाँ|कैसे|कब|मुझे|चाहिए/.test(message);
+  // Gujarati travel verbs
+  const guHits =
+    /જવું|જાઉં|જાઓ|ક્યાં|કેવી રીતે|ક્યારે|મારે|જોઈએ|જોઇએ/.test(message);
+  return enHits || hiHits || guHits;
 }
 
 function isAskingAboutEligibility(message: string): boolean {
@@ -617,6 +639,24 @@ export class MockAIProvider implements AIProvider {
           label: top.status === 'eligible' ? 'Prepare application' : 'Provide information',
           route: top.status === 'eligible' ? '/apply' : '/profile',
           priority: 'high',
+        },
+      };
+    }
+
+    // 6c. Out-of-scope (travel/directions/etc) — friendly redirect to schemes
+    //     instead of the dry "no verified info" response. This is the demo's
+    //     biggest footgun: judges type travel queries and the bot looks broken.
+    if (isOutOfScope(msg)) {
+      return {
+        message: pickLocalized(MOCK_OUT_OF_SCOPE, lang),
+        intent: 'out_of_scope',
+        isGrounded: false,
+        responseLanguage: lang,
+        nextBestAction: {
+          type: 'provide_information',
+          label: lang === 'hi' ? 'योजना खोजें' : lang === 'gu' ? 'યોજના શોધો' : 'Find a scheme',
+          route: '/discover',
+          priority: 'medium',
         },
       };
     }

@@ -19,13 +19,13 @@ import { colors, lavender, shadowAccent } from '../theme';
  * `router.push('/...')` API.
  */
 
-type TabKey = '/(tabs)' | '/chat' | '/history' | '/profile';
+type TabKey = '/' | '/chat' | '/history' | '/profile';
 
 const TABS: Array<{ key: TabKey; label: string; icon: string; match: (p: string) => boolean }> = [
-  { key: '/(tabs)', label: 'Home', icon: '⌂', match: (p) => p === '/' || p.startsWith('/(tabs)') || p === '/index' },
-  { key: '/chat', label: 'Chat', icon: '◌', match: (p) => p.startsWith('/chat') },
-  { key: '/history', label: 'History', icon: '☰', match: (p) => p.startsWith('/history') },
-  { key: '/profile', label: 'Profile', icon: '◡', match: (p) => p.startsWith('/profile') },
+  { key: '/',       label: 'Home',    icon: '🏠', match: (p) => p === '/' || p === '/index' },
+  { key: '/chat',   label: 'Chat',    icon: '💬', match: (p) => p.startsWith('/chat') },
+  { key: '/history', label: 'History', icon: '🕘', match: (p) => p.startsWith('/history') },
+  { key: '/profile', label: 'Profile', icon: '👤', match: (p) => p.startsWith('/profile') },
 ];
 
 export function AppTabBar() {

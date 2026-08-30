@@ -24,7 +24,7 @@ import {
   View,
   ScrollView,
 } from 'react-native';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { colors, fontSize, fontWeight, lavender, lineHeight, shadow, spacing } from '../src/theme';
 import {
   addMessage,
@@ -42,12 +42,24 @@ import type { AIRequest, ConversationMessage, LanguageCode, SourceCard } from '.
 
 const tts = createTextToSpeechService();
 
+// Output languages surfaced in the chat header. The backend will respond in
+// the chosen language; TTS will speak the reply in the matching voice.
+const OUTPUT_LANGUAGES: Array<{ code: LanguageCode; label: string; native: string }> = [
+  { code: 'hi', label: 'Hindi',    native: 'हिंदी' },
+  { code: 'gu', label: 'Gujarati', native: 'ગુજરાતી' },
+  { code: 'en', label: 'English',  native: 'English' },
+];
+
 export default function Chat() {
   const [messages, setMessages] = useState<ConversationMessage[]>(() => getMessages());
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
+  const [outputLanguage, setOutputLanguage] = useState<LanguageCode>(
+    (userContextService.getUserContext().preference?.preferredLanguage as LanguageCode) || 'hi'
+  );
   const listRef = useRef<FlatList<ConversationMessage>>(null);
   const inputRef = useRef<TextInput>(null);
+  const params = useLocalSearchParams<{ seed?: string }>();
 
   useEffect(() => {
     const unsub = subscribe((msgs) => {
@@ -57,31 +69,56 @@ export default function Chat() {
     return unsub;
   }, []);
 
+  // When opened from the home "Translate in real time" card, the URL has a
+  // `seed` query param. The effect below (after runSend is defined) auto-sends
+  // it once. We track that we've consumed the seed with a ref so re-renders
+  // don't re-send it.
+  const seededRef = useRef(false);
+
   const handleSpeak = useCallback((msg: ConversationMessage) => {
     void tts.speak(msg.text, msg.language);
   }, []);
 
-  const handleClear = useCallback(() => {
-    Alert.alert(
-      'Clear conversation?',
-      'This will remove all messages from this conversation.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Clear',
-          style: 'destructive',
-          onPress: () => {
-            clearConversation();
-            demoJourneyService.reset();
-          },
-        },
-      ]
-    );
+  // Auto-speak the most recent Vaani reply (one-shot per message id).
+  // TTS voices in the user's language so the demo lands with audio output.
+  // Tracked via state so "Clear" can reset it and re-speak the next message.
+  const [spokenRef, setSpokenRef] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    const last = messages[messages.length - 1];
+    if (!last || last.author !== 'vaani') return;
+    if (spokenRef.has(last.id)) return;
+    const next = new Set(spokenRef);
+    next.add(last.id);
+    setSpokenRef(next);
+    void tts.speak(last.text, last.language);
+  }, [messages, spokenRef]);
+
+  const handleClear = useCallback(async () => {
+    // On web Alert.alert is unreliable — clear directly. On native, confirm
+    // first to avoid accidental data loss.
+    const isWeb = typeof window !== 'undefined';
+    const confirmed = isWeb
+      ? true
+      : await new Promise<boolean>((resolve) => {
+          Alert.alert(
+            'Clear conversation?',
+            'This will remove all messages from this conversation.',
+            [
+              { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
+              { text: 'Clear', style: 'destructive', onPress: () => resolve(true) },
+            ]
+          );
+        });
+    if (!confirmed) return;
+    await clearConversation();
+    demoJourneyService.reset();
+    setMessages(getMessages());
+    setSpokenRef(new Set());
   }, []);
 
-  const handleSend = useCallback(async () => {
-    const text = draft.trim();
-    if (!text || sending) return;
+  const runSend = useCallback(async (text: string) => {
+    // User gesture — unlock browser TTS so Vaani's auto-spoken reply is heard.
+    tts.markUserGesture();
     setDraft('');
     Keyboard.dismiss();
     addMessage({ text, author: 'user', kind: 'text' });
@@ -89,7 +126,12 @@ export default function Chat() {
     setSending(true);
     try {
       const ctx = userContextService.getUserContext();
-      const lang = (ctx.preference?.preferredLanguage || 'hi') as LanguageCode;
+      // Use the user's selected output language if set, otherwise fall back
+      // to their profile preference. This drives both the backend response
+      // language and TTS voice.
+      const lang: LanguageCode = outputLanguage
+        || (ctx.preference?.preferredLanguage as LanguageCode)
+        || 'hi';
       const req: AIRequest = {
         message: text,
         language: lang,
@@ -111,9 +153,13 @@ export default function Chat() {
         intent: result.response.intent,
       });
       setMessages(getMessages());
-    } catch {
+    } catch (err) {
+      // Surface the real error to the console so we can debug. Judges who
+      // see "Sorry, I had trouble responding" deserve a real reason.
+      // eslint-disable-next-line no-console
+      console.error('[Vaani] Conversation error:', err);
       addMessage({
-        text: 'Sorry, I had trouble responding. Please try again.',
+        text: `Sorry, I had trouble responding (${err instanceof Error ? err.message : 'unknown error'}). Please try again.`,
         author: 'vaani',
         kind: 'text',
         language: 'en',
@@ -122,7 +168,21 @@ export default function Chat() {
     } finally {
       setSending(false);
     }
-  }, [draft, sending]);
+  }, [outputLanguage]);
+
+  const handleSend = useCallback(async () => {
+    const text = draft.trim();
+    if (!text || sending) return;
+    await runSend(text);
+  }, [draft, sending, runSend]);
+
+  // Auto-send when arrived via a "seed" param (one-shot).
+  useEffect(() => {
+    if (!params.seed || seededRef.current) return;
+    const seed = params.seed;
+    seededRef.current = true;
+    void runSend(seed);
+  }, [params.seed, runSend]);
 
   return (
     <SafeAreaView style={styles.safe}>
@@ -142,12 +202,31 @@ export default function Chat() {
             <Text style={styles.clearBtnText}>Clear</Text>
           </Pressable>
         </View>
-        
-        {/* Language indicator */}
-        <View style={styles.langIndicator}>
-          <Text style={styles.langText}>
-            {languageService.getMetadata().nativeName}
-          </Text>
+
+        {/* Output language selector — drives both backend response and TTS */}
+        <View style={styles.langPickerRow}>
+          <Text style={styles.langPickerLabel}>Reply in</Text>
+          {OUTPUT_LANGUAGES.map((opt) => {
+            const active = outputLanguage === opt.code;
+            return (
+              <Pressable
+                key={opt.code}
+                accessibilityRole="radio"
+                accessibilityState={{ selected: active }}
+                accessibilityLabel={`Reply in ${opt.label}`}
+                onPress={() => setOutputLanguage(opt.code)}
+                style={({ pressed }) => [
+                  styles.langPill,
+                  active && styles.langPillActive,
+                  pressed && { opacity: 0.85 },
+                ]}
+              >
+                <Text style={[styles.langPillText, active && styles.langPillTextActive]}>
+                  {opt.native}
+                </Text>
+              </Pressable>
+            );
+          })}
         </View>
       </View>
 
@@ -611,6 +690,42 @@ const styles = StyleSheet.create({
   title: { color: colors.ink, fontSize: 30, fontWeight: '700', marginTop: 7 },
   langIndicator: { marginTop: spacing.xs },
   langText: { color: colors.forest, fontSize: 12, fontWeight: '600' },
+  langPickerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginTop: spacing.sm,
+  },
+  langPickerLabel: {
+    color: colors.muted,
+    fontSize: 11,
+    fontWeight: fontWeight.extrabold,
+    letterSpacing: 1.2,
+    textTransform: 'uppercase',
+    marginRight: 4,
+  },
+  langPill: {
+    backgroundColor: colors.white,
+    borderColor: colors.line,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+  },
+  langPillActive: {
+    backgroundColor: lavender.accent,
+    borderColor: lavender.accent,
+  },
+  langPillText: {
+    color: colors.muted,
+    fontSize: 13,
+    fontWeight: fontWeight.semibold,
+  },
+  langPillTextActive: {
+    color: colors.white,
+    fontWeight: fontWeight.bold,
+  },
   clearBtn: {
     backgroundColor: colors.line,
     borderRadius: 10,

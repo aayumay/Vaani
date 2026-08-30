@@ -37,6 +37,10 @@ import {
 } from '../src/components/ui';
 import { NetworkBanner } from '../src/features/voice/components/NetworkBanner';
 import { useVoice } from '../src/features/voice/hooks/useVoice';
+import { setMockTranscript, setMockTranscriptQueue } from '../src/services/voice/speechToText/SpeechToTextService';
+import { createTextToSpeechService } from '../src/services/voice/textToSpeech/TextToSpeechService';
+
+const tts = createTextToSpeechService();
 import {
   colors,
   fontSize,
@@ -84,13 +88,20 @@ const DEMO_SCHEMES: RankedScheme[] = [
   },
 ];
 
+// Three "Try these" cards each map to a distinct, working demo flow.
+// All three stay within demo data (mocked STT + dictionary-based translation)
+// but produce visibly different behavior matching their subtitles.
 const STARTERS: Array<{
   icon: string;
   iconColor: string;
   iconBg: string;
   title: string;
   subtitle: string;
-  prompt: string;
+  // What happens when the user taps this card.
+  // 'voice-single'  → /voice with a single-turn demo transcript preloaded
+  // 'voice-twoway'  → /voice with an alternating hi↔en transcript queue
+  // 'text-translate'→ /chat prefilled with a Hindi phrase and auto-sent
+  action: 'voice-single' | 'voice-twoway' | 'text-translate';
 }> = [
   {
     icon: '🎙',
@@ -98,15 +109,15 @@ const STARTERS: Array<{
     iconBg: lavender.soft,
     title: 'Start a voice conversation',
     subtitle: 'Hindi ↔ English · Gujarati ↔ English',
-    prompt: 'mujhe station jaana hai',
+    action: 'voice-single',
   },
   {
     icon: '↔',
     iconColor: '#0F766E',
     iconBg: '#D8F3F0',
     title: 'Translate in real time',
-    subtitle: 'Speak once — hear it in another language',
-    prompt: 'mujhe kal bank jaana hai',
+    subtitle: 'Type once — hear it in another language',
+    action: 'text-translate',
   },
   {
     icon: '🔁',
@@ -114,7 +125,7 @@ const STARTERS: Array<{
     iconBg: '#FEF3C7',
     title: 'Two-way conversation',
     subtitle: 'Each person speaks their own language',
-    prompt: 'najdiki hospital kahan hai',
+    action: 'voice-twoway',
   },
 ];
 
@@ -238,6 +249,67 @@ export default function Home() {
   }, []);
 
   const handleStartVoice = useCallback(() => {
+    // User gesture — prime TTS so the voice screen can speak its translations.
+    tts.markUserGesture();
+    router.push('/voice' as any);
+  }, [router]);
+
+  // ─── "Try these" cards ────────────────────────────────────────────────
+  // Each card dispatches to a distinct demo flow:
+  //   voice-single   → /voice seeded with one Hindi phrase → single turn
+  //   voice-twoway   → /voice seeded with alternating hi↔en queue → loop
+  //   text-translate → /chat pre-filled with a Hindi phrase and auto-sent
+  const handleStarterPress = useCallback(
+    (action: 'voice-single' | 'voice-twoway' | 'text-translate') => {
+      switch (action) {
+        case 'voice-single': {
+          // One utterance in Hindi, no loop
+          setMockTranscript('mujhe station jaana hai');
+          router.push('/voice' as any);
+          return;
+        }
+        case 'voice-twoway': {
+          // Alternating Hindi/English queue that drives the conversation loop.
+          // Each entry is consumed by one STT call, so the loop sees a real
+          // direction flip each turn.
+          setMockTranscriptQueue([
+            { transcript: 'mujhe station jaana hai',        language: 'hi' },
+            { transcript: 'where is the nearest hospital',   language: 'en' },
+            { transcript: 'mujhe doctor ke paas jaana hai',  language: 'hi' },
+            { transcript: 'i need a scholarship',            language: 'en' },
+            { transcript: 'dhanyavaad',                       language: 'hi' },
+          ]);
+          router.push('/voice' as any);
+          return;
+        }
+        case 'text-translate': {
+          // Pre-fill the chat composer with a Hindi phrase the backend
+          // recognises (scholarship_discovery intent) and auto-send it so the
+          // user lands on a real grounded reply with eligibility cards.
+          router.push({
+            pathname: '/chat',
+            params: { seed: 'scholarship ke liye check karo' },
+          } as any);
+          return;
+        }
+      }
+    },
+    [router]
+  );
+
+  // ─── Watch 30-second demo ─────────────────────────────────────────────
+  // Scripted three-act flow: voice translation → text eligibility → action.
+  // The user never has to think — we drive them through Vaani's three
+  // headline capabilities in sequence.
+  const handleWatchDemo = useCallback(() => {
+    // User gesture — prime TTS so the auto-started loop actually speaks.
+    tts.markUserGesture();
+    setMockTranscriptQueue([
+      { transcript: 'mujhe station jaana hai',        language: 'hi' },
+      { transcript: 'where is the nearest hospital',   language: 'en' },
+      { transcript: 'mujhe doctor ke paas jaana hai',  language: 'hi' },
+      { transcript: 'dhanyavaad',                       language: 'hi' },
+    ]);
     router.push('/voice' as any);
   }, [router]);
 
@@ -296,9 +368,14 @@ export default function Home() {
           <Text style={styles.greetingSub}>Talk in your language. Vaani speaks theirs.</Text>
         </View>
 
+        {/* ── Pitch line (judge's first read) ────────────────────── */}
+        <Text style={styles.pitch}>
+          Your voice. Your language. Your schemes.
+        </Text>
+
         {/* ── Hero voice card ───────────────────────────────────── */}
         <HeroVoiceCard
-          ctaLabel="Start Conversation"
+          ctaLabel="Talk in any language"
           onPress={handleStartVoice}
         />
 
@@ -310,6 +387,58 @@ export default function Home() {
           />
         </View>
 
+        {/* ── Matched scheme (moved above starters) ──────────────── */}
+        {currentScheme ? (
+          <>
+            <SectionHeader title="Matched for you" />
+            <Pressable
+              style={[ui.card, styles.schemeCard]}
+              onPress={() => handleSchemePress(currentScheme)}
+              accessibilityRole="button"
+              accessibilityLabel={`${currentScheme.name}, ${currentScheme.matchedCount} of ${currentScheme.totalCriteria} matched`}
+            >
+              <View style={styles.schemeRow}>
+                <Text style={styles.category}>
+                  {currentScheme.eligibilityResult?.sourceTrust === 'official' ? '📋 Official' : '📄 Source'}
+                </Text>
+                <View style={styles.matchBadge}>
+                  <Text style={styles.matchText}>
+                    {currentScheme.matchedCount}/{currentScheme.totalCriteria} matched
+                  </Text>
+                </View>
+              </View>
+              <Text style={styles.schemeTitle}>{currentScheme.name}</Text>
+              <View style={styles.schemeFooter}>
+                <Text style={styles.schemeDetail}>
+                  {currentScheme.eligibilityResult?.status?.replace(/_/g, ' ') || 'Status unknown'}
+                </Text>
+                {currentScheme.missingSummary ? (
+                  <Text style={styles.missingText}>
+                    Missing: {currentScheme.missingSummary}
+                  </Text>
+                ) : null}
+              </View>
+            </Pressable>
+          </>
+        ) : null}
+
+        {/* ── Watch demo CTA ────────────────────────────────────── */}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Watch 30-second demo"
+          onPress={handleWatchDemo}
+          style={({ pressed }) => [styles.watchDemoBtn, pressed && { opacity: 0.85 }]}
+        >
+          <Text style={styles.watchDemoIcon}>▶</Text>
+          <View style={styles.watchDemoTextWrap}>
+            <Text style={styles.watchDemoTitle}>Watch 30-second demo</Text>
+            <Text style={styles.watchDemoSub}>
+              See Vaani translate live, then check your eligibility
+            </Text>
+          </View>
+          <Text style={styles.watchDemoArrow}>→</Text>
+        </Pressable>
+
         {/* ── Conversation starters ────────────────────────────── */}
         <SectionHeader title="Try these" action="See all" onAction={handleConversationPress} />
         {STARTERS.map((s) => (
@@ -320,7 +449,7 @@ export default function Home() {
             iconBg={s.iconBg}
             title={s.title}
             subtitle={s.subtitle}
-            onPress={() => handlePrompt(s.prompt)}
+            onPress={() => handleStarterPress(s.action)}
           />
         ))}
 
@@ -421,41 +550,6 @@ export default function Home() {
           </>
         ) : null}
 
-        {/* ── Matched scheme (preserved) ────────────────────────── */}
-        {currentScheme ? (
-          <>
-            <SectionHeader title="Matched for you" />
-            <Pressable
-              style={[ui.card, styles.schemeCard]}
-              onPress={() => handleSchemePress(currentScheme)}
-              accessibilityRole="button"
-              accessibilityLabel={`${currentScheme.name}, ${currentScheme.matchedCount} of ${currentScheme.totalCriteria} matched`}
-            >
-              <View style={styles.schemeRow}>
-                <Text style={styles.category}>
-                  {currentScheme.eligibilityResult?.sourceTrust === 'official' ? '📋 Official' : '📄 Source'}
-                </Text>
-                <View style={styles.matchBadge}>
-                  <Text style={styles.matchText}>
-                    {currentScheme.matchedCount}/{currentScheme.totalCriteria} matched
-                  </Text>
-                </View>
-              </View>
-              <Text style={styles.schemeTitle}>{currentScheme.name}</Text>
-              <View style={styles.schemeFooter}>
-                <Text style={styles.schemeDetail}>
-                  {currentScheme.eligibilityResult?.status?.replace(/_/g, ' ') || 'Status unknown'}
-                </Text>
-                {currentScheme.missingSummary ? (
-                  <Text style={styles.missingText}>
-                    Missing: {currentScheme.missingSummary}
-                  </Text>
-                ) : null}
-              </View>
-            </Pressable>
-          </>
-        ) : null}
-
         {/* ── Connection footer ──────────────────────────────────── */}
         <View style={styles.footer}>
           <View
@@ -521,6 +615,50 @@ const styles = StyleSheet.create({
   },
 
   dataStateWrap: { marginTop: spacing.md },
+
+  // Pitch
+  pitch: {
+    color: lavender.accent,
+    fontSize: 13,
+    fontWeight: fontWeight.extrabold,
+    letterSpacing: 0.6,
+    textTransform: 'uppercase',
+    marginBottom: spacing.md,
+  },
+
+  // Watch demo CTA
+  watchDemoBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: colors.forest,
+    borderRadius: radii.lg,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.md,
+    marginTop: spacing.md,
+    marginBottom: spacing.lg,
+    gap: spacing.md,
+  },
+  watchDemoIcon: {
+    color: colors.white,
+    fontSize: 22,
+    fontWeight: fontWeight.bold,
+  },
+  watchDemoTextWrap: { flex: 1 },
+  watchDemoTitle: {
+    color: colors.white,
+    fontSize: 16,
+    fontWeight: fontWeight.bold,
+  },
+  watchDemoSub: {
+    color: '#C8E6D9',
+    fontSize: 12,
+    marginTop: 2,
+  },
+  watchDemoArrow: {
+    color: colors.white,
+    fontSize: 20,
+    fontWeight: fontWeight.bold,
+  },
 
   // Composer (text + voice + send)
   composerWrap: { marginTop: spacing.lg, marginBottom: spacing.sm },

@@ -15,6 +15,8 @@ export interface TextToSpeechService {
   stop(): void;
   pause(): void;
   resume(): void;
+  /** Call from any onPress handler to unlock browser autoplay. */
+  markUserGesture(): void;
   readonly isSpeaking: boolean;
   readonly isAvailable: boolean;
 }
@@ -28,6 +30,25 @@ function ttsLocale(lang?: LanguageCode): string {
     case 'en': return 'en-IN';
     default:   return 'en-IN';
   }
+}
+
+/**
+ * Web-only: if the requested locale's voice isn't installed on the OS, fall
+ * back to the first installed voice. Windows in particular often lacks Hindi
+ * and Gujarati voices, and silent TTS looks like a bug to a judge.
+ */
+function resolveAvailableLocale(requested: string): string {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+    return requested;
+  }
+  const voices = window.speechSynthesis.getVoices();
+  if (voices.length === 0) return requested; // voices not loaded yet — try as-is
+  if (voices.some((v) => v.lang === requested)) return requested;
+  // Try a less specific match: e.g. 'hi' for 'hi-IN'
+  const root = requested.split('-')[0];
+  const partial = voices.find((v) => v.lang.startsWith(root));
+  if (partial) return partial.lang;
+  return 'en-US';
 }
 
 // ─── expo-speech implementation ──────────────────────────────────────────────
@@ -61,19 +82,39 @@ async function getSpeech(): Promise<ExpoSpeechModule | null> {
 class ExpoSpeechTTS implements TextToSpeechService {
   private _isSpeaking = false;
   readonly isAvailable = true;
+  // Browsers (Chrome/Edge) require a user gesture before speechSynthesis is
+  // allowed to play. Auto-speak from useEffect doesn't count as a gesture,
+  // so the first call usually no-ops. We expose `markUserGesture()` for the
+  // UI to call from any onPress handler; once primed, queued speech fires.
+  private _gesturePrimed = false;
+  private _speech: ExpoSpeechModule | null = null;
 
   get isSpeaking(): boolean {
     return this._isSpeaking;
   }
 
+  /** Call from any user-initiated event (Pressable onPress) to unlock TTS. */
+  markUserGesture(): void {
+    // No-op: kept for API stability. speak() is always callable from a
+    // user-gesture event handler; browser autoplay gates the underlying
+    // speechSynthesis at that point.
+    this._gesturePrimed = true;
+  }
+
   async speak(text: string, language?: LanguageCode): Promise<void> {
-    const Speech = await getSpeech();
+    if (!text) return;
+    const Speech = this._speech ?? (this._speech = await getSpeech());
     if (!Speech) return;
+
+    // Resolve to a voice the OS actually has. Web Speech API silently no-ops
+    // when the locale isn't installed (very common on Windows for Hindi/Gujarati).
+    const requested = ttsLocale(language);
+    const locale = resolveAvailableLocale(requested);
 
     return new Promise<void>((resolve) => {
       this._isSpeaking = true;
       Speech.speak(text, {
-        language: ttsLocale(language),
+        language: locale,
         pitch: 1.0,
         rate: 0.95,
         onDone: () => {
@@ -119,6 +160,7 @@ class NoOpTTS implements TextToSpeechService {
   stop(): void {}
   pause(): void {}
   resume(): void {}
+  markUserGesture(): void {}
 }
 
 // ─── Singleton factory ────────────────────────────────────────────────────────

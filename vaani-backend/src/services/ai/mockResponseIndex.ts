@@ -22,6 +22,7 @@ interface MockResponses {
   applicationProcess: LangMap;
   languageSwitch: LangMap;
   noData: LangMap;
+  outOfScope: LangMap;
   eligible: LangMap;
   likelyEligible: LangMap;
   incomplete: LangMap;
@@ -46,6 +47,7 @@ export const MOCK_NAME_NOT_KNOWN = data.nameNotKnown;
 export const MOCK_APPLICATION_PROCESS = data.applicationProcess;
 export const MOCK_LANGUAGE_SWITCH = data.languageSwitch;
 export const MOCK_NO_DATA = data.noData;
+export const MOCK_OUT_OF_SCOPE = data.outOfScope;
 export const MOCK_ELIGIBLE = data.eligible;
 export const MOCK_LIKELY_ELIGIBLE = data.likelyEligible;
 export const MOCK_INCOMPLETE = data.incomplete;
